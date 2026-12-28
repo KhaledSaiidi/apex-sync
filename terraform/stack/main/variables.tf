@@ -45,6 +45,23 @@ variable "cluster_name" {
   default = "apex-sync"
 }
 
+variable "cluster_type" {
+  description = "Cluster backend for this deployment."
+  type        = string
+  default     = "kind"
+  nullable    = false
+
+  validation {
+    condition     = contains(["kind", "talos"], var.cluster_type)
+    error_message = "cluster_type must be kind or talos."
+  }
+
+  validation {
+    condition     = var.cluster_type != "talos"
+    error_message = "Talos bootstrap is unavailable until the VM module and Ansible play are wired in. Use cluster_type = \"kind\"."
+  }
+}
+
 variable "github_app_id" {
   type = string
 }

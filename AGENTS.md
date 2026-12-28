@@ -33,5 +33,5 @@ For a rendered workload change, run the matching CMP script from the Application
 
 ## Deployment and credentials
 
-- `scripts/bootstrap.sh` runs `terraform apply -auto-approve`. `scripts/destroy.sh` destroys the cluster and removes generated files. Get explicit approval before applying, destroying, or changing a live cluster. A push to `main` that changes `override-config/**` triggers the remote bootstrap workflow. Obtain explicit authorization for any push.
+- `scripts/bootstrap.sh` checks the selected backend against state, verifies a saved Terraform plan, and applies that plan noninteractively. `scripts/destroy.sh` destroys the cluster and removes generated files. Get explicit approval before applying, destroying, or changing a live cluster. A push to `main` that changes `override-config/**` triggers the remote bootstrap workflow. Obtain explicit authorization for any push.
 - Use `example.env.bootstrap` for variable names. Keep `.env.bootstrap`, kubeconfigs, Terraform state, and rendered files under `terraform/stack/main/artifacts/` out of commits and shared output. For authorized cluster checks, pass the intended `--kubeconfig` explicitly. The default local path is `kind-kubeconfig.yaml` at the repo root.

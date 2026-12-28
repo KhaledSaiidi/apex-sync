@@ -12,23 +12,25 @@ TERRAFORM_DIR="$REPO_ROOT/terraform/stack/main"
 LOG_DIR="${TMPDIR:-/tmp}/apex-sync"
 LOG_TIMESTAMP="$(date +"%Y-%m-%d_%H-%M-%S")"
 LOG_FILE="$LOG_DIR/terraform-apply-$LOG_TIMESTAMP.log"
+PLAN_DIR=""
 
 cleanup() {
+  if [[ -n "$PLAN_DIR" ]] && ! (rm -f -- "$PLAN_DIR/bootstrap.tfplan" && rmdir -- "$PLAN_DIR"); then
+    echo "Could not clean up the private Terraform plan directory: $PLAN_DIR" >&2
+  fi
+
   if [[ -f "$LOCKFILE" ]] && [[ "$(cat "$LOCKFILE")" == "$$" ]]; then
     echo "Cleaning up lockfile"
     rm -f "$LOCKFILE"
   fi
 }
 
-if ! command -v terraform >/dev/null 2>&1; then
-  echo "terraform is not installed or not in PATH."
-  exit 1
-fi
-
-if ! command -v yq >/dev/null 2>&1; then
-  echo "yq is not installed or not in PATH."
-  exit 1
-fi
+for required_command in terraform yq jq; do
+  if ! command -v "$required_command" >/dev/null 2>&1; then
+    echo "$required_command is not installed or not in PATH." >&2
+    exit 1
+  fi
+done
 
 if [[ ! -d "$CONFIG_DIR" ]]; then
   echo "Config directory not found: $CONFIG_DIR"
@@ -106,23 +108,86 @@ if [[ "${#CONFIG_FILES[@]}" -eq 0 ]]; then
 fi
 
 for config_file in "${CONFIG_FILES[@]}"; do
-  while IFS='=' read -r key value; do
-    export "TF_VAR_${key}=${value}"
-  done < <(
-    yq -r '
+  if ! config_entries="$(yq -r '
       to_entries[]
-      | select(.value != null and (.value | type != "object") and (.value | type != "array"))
+      | select(.key == "cluster_type" or (.value != null and (.value | type != "object") and (.value | type != "array")))
       | "\(.key)=\(.value)"
-    ' "$config_file"
-  )
+    ' "$config_file")"; then
+    echo "Failed to read bootstrap config: $config_file" >&2
+    exit 1
+  fi
+
+  while IFS='=' read -r key value; do
+    if [[ -n "$key" ]]; then
+      export "TF_VAR_${key}=${value}"
+    fi
+  done <<< "$config_entries"
 done
+
+cluster_type="${TF_VAR_cluster_type-kind}"
+case "$cluster_type" in
+  kind)
+    other_cluster_type=talos
+    other_module=talos_libvirt
+    ;;
+  talos)
+    other_cluster_type=kind
+    other_module=kind
+    ;;
+  *)
+    echo "cluster_type must be kind or talos." >&2
+    exit 1
+    ;;
+esac
+
+# Match both the original module address and indexed instances after the move.
+other_module_pattern="^module\\.${other_module}(\\[|\\.|$)"
 
 mkdir -p "$LOG_DIR"
 
-echo "Running terraform apply in $TERRAFORM_DIR"
+echo "Running Terraform bootstrap in $TERRAFORM_DIR"
 echo "Logging to $LOG_FILE"
 
 cd "$TERRAFORM_DIR"
 
 terraform init -input=false 2>&1 | tee "$LOG_FILE"
-terraform apply -input=false -auto-approve -lock-timeout=10m 2>&1 | tee -a "$LOG_FILE"
+
+# An unused backend has no snapshot. Slurping its empty output yields no resources.
+if ! has_other_backend="$(
+  terraform state pull | jq -rs --arg pattern "$other_module_pattern" '
+    any(.[] | .resources[]; .mode == "managed" and ((.module // "") | test($pattern)))
+  '
+)"; then
+  echo "Could not check the existing Terraform state for a cluster backend change." >&2
+  exit 1
+fi
+
+if [[ "$has_other_backend" == "true" ]]; then
+  echo "This Terraform state already manages a $other_cluster_type deployment. Use separate state for $cluster_type." >&2
+  exit 1
+fi
+
+if [[ "$cluster_type" == "talos" ]]; then
+  echo 'Talos bootstrap is unavailable until the VM module and Ansible play are wired in. Use cluster_type: kind.' >&2
+  exit 1
+fi
+
+# The saved plan can contain credentials. Keep it in a private directory and
+# send the JSON only to jq, outside the Terraform log pipeline.
+PLAN_DIR="$(mktemp -d "${TMPDIR:-/tmp}/apex-sync-plan.XXXXXXXX")"
+plan_file="$PLAN_DIR/bootstrap.tfplan"
+terraform plan -input=false -lock-timeout=10m -var="cluster_type=$cluster_type" -out="$plan_file" 2>&1 | tee -a "$LOG_FILE"
+
+if ! terraform show -json "$plan_file" | jq -e \
+  --arg cluster_type "$cluster_type" --arg pattern "$other_module_pattern" '
+    .variables.cluster_type.value == $cluster_type and
+    all((.resource_changes[]?, .resource_drift[]?);
+      .mode != "managed" or (.address | test($pattern) | not)) and
+    all(.resource_changes[]?;
+      .type != "kind_cluster" or .change.actions != ["delete"])
+  ' >/dev/null; then
+  echo "Could not verify that the saved Terraform plan is safe for cluster_type=$cluster_type." >&2
+  exit 1
+fi
+
+terraform apply -input=false -lock-timeout=10m "$plan_file" 2>&1 | tee -a "$LOG_FILE"

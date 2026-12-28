@@ -103,7 +103,7 @@ jobs:
           )
 
           ssh "${ssh_options[@]}" "$SSH_USER@$SERVER" 'bash -se' <<'REMOTE'
-          required_commands=(ansible-galaxy ansible-playbook docker flock git terraform yq)
+          required_commands=(ansible-galaxy ansible-playbook docker flock git jq terraform yq)
           for command in "${required_commands[@]}"; do
             if ! command -v "$command" >/dev/null 2>&1; then
               echo "Required server command is missing: $command"

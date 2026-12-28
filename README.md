@@ -89,9 +89,10 @@ GitOps then manages:
 
 Install or have available:
 
-- Terraform `>= 1.5.0`
+- Terraform `>= 1.10.0`
 - Docker with a running daemon for the Terraform Kind provider
 - `yq`
+- `jq`
 - `ansible-playbook`
 - `ansible-galaxy`
 
@@ -156,6 +157,7 @@ by the S3 Terraform backend.
 
 The main values to review before bootstrapping are:
 
+- `cluster_type` defaults to `kind`. Talos bootstrap is planned.
 - `cluster_name` (optional; defaults to `apex-sync`)
 - `kubeconfig_path`
 - `kubernetes_node_image` (Kind node image; pin this to select the Kubernetes version)
@@ -218,13 +220,14 @@ intervals, retention windows, and collector batch settings, lives in
 
 `scripts/bootstrap.sh` does the following:
 
-1. Checks for Terraform and `yq`.
+1. Checks for Terraform, `yq`, and `jq`.
 2. Loads `.env.bootstrap` when it exists and CI has not disabled local env loading.
 3. Validates the required GitHub App and AWS variables.
 4. Requires at least one YAML file in `override-config/`.
 5. Exports each YAML key as a `TF_VAR_*` variable.
 6. Runs noninteractive `terraform init` in `terraform/stack/main`.
-7. Runs noninteractive `terraform apply --auto-approve`.
+7. Checks the existing state for a different cluster backend, then saves and
+   verifies a Terraform plan before applying that same plan noninteractively.
 8. Writes Terraform logs under the runtime temp log directory.
 
 Terraform then:

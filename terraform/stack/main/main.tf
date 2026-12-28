@@ -25,11 +25,17 @@ resource "null_resource" "artifacts_dir" {
 }
 
 module "kind" {
+  count                   = var.cluster_type == "kind" ? 1 : 0
   source                  = "../../modules/kind"
   cluster_name            = var.cluster_name
   kubeconfig_path         = local.kubeconfig_path
   kubernetes_api_dns_name = local.kubernetes_api_dns_name
   node_image              = var.kubernetes_node_image
+}
+
+moved {
+  from = module.kind
+  to   = module.kind[0]
 }
 
 module "argocd" {
