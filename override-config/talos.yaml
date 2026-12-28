@@ -1,4 +1,4 @@
-## Talos libvirt inputs. The root stack starts consuming these in iteration 3.
+## Talos libvirt and Kubernetes bootstrap inputs.
 talos_version: "v1.15.0"
 talos_kubernetes_version: "1.36.4"
 talos_kernel_sha256: "6d9e24eea19f13fdb3f37d3422962acb1c8087f013fa46f012424e4736aadc78"

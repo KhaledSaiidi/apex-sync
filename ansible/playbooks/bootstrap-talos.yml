@@ -1,0 +1,37 @@
+---
+- name: Bootstrap Talos Kubernetes from localhost
+  hosts: localhost
+  connection: local
+  gather_facts: false
+
+  vars:
+    talos_bootstrap_helper: "{{ playbook_dir }}/../roles/talos_configure_cluster/files/bootstrap.py"
+    talosctl_path: "{{ talos.state_dir }}/talosctl"
+    talos_haproxy_cfg: /etc/haproxy/haproxy.cfg
+
+  tasks:
+    - name: Require the Terraform Talos handoff
+      ansible.builtin.assert:
+        that: talos is defined
+        fail_msg: Pass the deployment's generated ansible-vars.yaml as extra vars.
+
+    - name: Prepare the Talos admin client and machine configurations
+      ansible.builtin.import_role:
+        name: talos_configure_cluster
+
+    - name: Configure the private Kubernetes API listener
+      ansible.builtin.import_role:
+        name: talos_bootstrap_cluster
+        tasks_from: proxy
+
+    - name: Install the Talos control plane
+      ansible.builtin.import_role:
+        name: talos_apply_config
+
+    - name: Bootstrap etcd and publish the Kubernetes kubeconfig
+      ansible.builtin.import_role:
+        name: talos_bootstrap_cluster
+
+    - name: Install and register Talos workers
+      ansible.builtin.import_role:
+        name: talos_add_workers

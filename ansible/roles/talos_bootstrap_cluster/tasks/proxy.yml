@@ -1,0 +1,31 @@
+---
+- name: Configure the private HAProxy listener for Talos
+  become: true
+  ansible.builtin.blockinfile:
+    path: "{{ talos_haproxy_cfg }}"
+    marker: "# {mark} APEX-SYNC TALOS API {{ talos.cluster_name }}"
+    validate: haproxy -c -f %s
+    block: |
+      listen talos_api_{{ talos.cluster_name }}
+        bind {{ talos.api_host }}:{{ talos.api_port }}
+        mode tcp
+        timeout connect 5s
+        timeout client 50s
+        timeout server 50s
+        balance roundrobin
+        option tcp-check
+      {% for node in talos.control_plane %}
+        server {{ node.name }} {{ node.ip }}:6443 check
+      {% endfor %}
+
+- name: Reload HAProxy to serve the private listener
+  become: true
+  ansible.builtin.service:
+    name: haproxy
+    state: reloaded
+
+- name: Wait for the HAProxy listener before applying machine configs
+  ansible.builtin.wait_for:
+    host: "{{ talos.api_host }}"
+    port: "{{ talos.api_port }}"
+    timeout: 30

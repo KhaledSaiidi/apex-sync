@@ -7,7 +7,6 @@ REPO_ROOT="$(cd -- "$SCRIPT_DIR/.." && pwd)"
 CONFIG_DIR="$REPO_ROOT/override-config"
 ENV_FILE="$REPO_ROOT/.env.bootstrap"
 LOCKFILE="/tmp/apex-sync-terraform.lock"
-TERRAFORM_DIR="$REPO_ROOT/terraform/stack/main"
 
 LOG_DIR="${TMPDIR:-/tmp}/apex-sync"
 LOG_TIMESTAMP="$(date +"%Y-%m-%d_%H-%M-%S")"
@@ -37,11 +36,6 @@ if [[ ! -d "$CONFIG_DIR" ]]; then
   exit 1
 fi
 
-if [[ ! -d "$TERRAFORM_DIR" ]]; then
-  echo "Terraform directory not found: $TERRAFORM_DIR"
-  exit 1
-fi
-
 if [[ -f "$ENV_FILE" ]] && [[ "${APEX_SYNC_SKIP_ENV_FILE:-0}" != "1" ]]; then
   echo "Loading bootstrap environment from $ENV_FILE"
   # shellcheck source=/dev/null
@@ -66,29 +60,6 @@ if [[ -z "${TF_VAR_aws_access_key_id:-}" ]] && [[ -n "${AWS_ACCESS_KEY_ID:-}" ]]
 fi
 if [[ -z "${TF_VAR_aws_secret_access_key:-}" ]] && [[ -n "${AWS_SECRET_ACCESS_KEY:-}" ]]; then
   export TF_VAR_aws_secret_access_key="$AWS_SECRET_ACCESS_KEY"
-fi
-
-required_vars=(
-  TF_VAR_github_app_id
-  TF_VAR_github_app_installation_id
-  TF_VAR_github_app_private_key
-  TF_VAR_aws_access_key_id
-  TF_VAR_aws_secret_access_key
-  AWS_ACCESS_KEY_ID
-  AWS_SECRET_ACCESS_KEY
-)
-
-missing_vars=()
-for required_var in "${required_vars[@]}"; do
-  if [[ -z "${!required_var:-}" ]]; then
-    missing_vars+=("$required_var")
-  fi
-done
-
-if [[ "${#missing_vars[@]}" -gt 0 ]]; then
-  echo "Missing required bootstrap environment variables:"
-  printf '  - %s\n' "${missing_vars[@]}"
-  exit 1
 fi
 
 if ! (set -o noclobber; echo "$$" > "$LOCKFILE") 2>/dev/null; then
@@ -127,10 +98,12 @@ done
 cluster_type="${TF_VAR_cluster_type-kind}"
 case "$cluster_type" in
   kind)
+    TERRAFORM_DIR="$REPO_ROOT/terraform/stack/main"
     other_cluster_type=talos
     other_module=talos_libvirt
     ;;
   talos)
+    TERRAFORM_DIR="$REPO_ROOT/terraform/stack/talos"
     other_cluster_type=kind
     other_module=kind
     ;;
@@ -139,6 +112,34 @@ case "$cluster_type" in
     exit 1
     ;;
 esac
+
+if [[ "$cluster_type" == "talos" && "${APEX_SYNC_REMOTE_BOOTSTRAP:-0}" == "1" ]]; then
+  echo 'Talos currently supports local Kubernetes bring-up. The remote platform workflow requires cluster_type: kind.' >&2
+  exit 1
+fi
+
+if [[ "$cluster_type" == "kind" ]]; then
+  required_vars=(
+    TF_VAR_github_app_id
+    TF_VAR_github_app_installation_id
+    TF_VAR_github_app_private_key
+    TF_VAR_aws_access_key_id
+    TF_VAR_aws_secret_access_key
+    AWS_ACCESS_KEY_ID
+    AWS_SECRET_ACCESS_KEY
+  )
+  missing_vars=()
+  for required_var in "${required_vars[@]}"; do
+    if [[ -z "${!required_var:-}" ]]; then
+      missing_vars+=("$required_var")
+    fi
+  done
+  if [[ "${#missing_vars[@]}" -gt 0 ]]; then
+    echo "Missing required bootstrap environment variables:"
+    printf '  - %s\n' "${missing_vars[@]}"
+    exit 1
+  fi
+fi
 
 # Match both the original module address and indexed instances after the move.
 other_module_pattern="^module\\.${other_module}(\\[|\\.|$)"
@@ -164,11 +165,6 @@ fi
 
 if [[ "$has_other_backend" == "true" ]]; then
   echo "This Terraform state already manages a $other_cluster_type deployment. Use separate state for $cluster_type." >&2
-  exit 1
-fi
-
-if [[ "$cluster_type" == "talos" ]]; then
-  echo 'Talos bootstrap is unavailable until the VM module and Ansible play are wired in. Use cluster_type: kind.' >&2
   exit 1
 fi
 

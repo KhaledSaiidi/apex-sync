@@ -1,0 +1,10 @@
+---
+- name: Reconcile etcd bootstrap and verify the new kubeconfig
+  ansible.builtin.command:
+    argv:
+      - "{{ ansible_playbook_python }}"
+      - "{{ talos_bootstrap_helper }}"
+      - bootstrap
+    stdin: "{{ talos | to_json }}"
+  register: talos_bootstrap_result
+  changed_when: "'changed' in talos_bootstrap_result.stdout_lines"

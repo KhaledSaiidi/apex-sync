@@ -1,4 +1,8 @@
 ---
+- name: Prepare Kubernetes on Talos deployments
+  ansible.builtin.import_playbook: bootstrap-talos.yml
+  when: talos is defined
+
 - name: One-time bootstrap from localhost
   hosts: localhost
   gather_facts: true
@@ -7,6 +11,10 @@
     kubeconfig_local_path: "{{ cluster.kubeconfig.local_path }}"
 
   pre_tasks:
+    - name: End after Talos Kubernetes bring-up while platform integration is pending
+      ansible.builtin.meta: end_play
+      when: talos is defined
+
     - name: Assert required keys exist (from -e @vars)
       ansible.builtin.assert:
         that:

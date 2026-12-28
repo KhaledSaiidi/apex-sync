@@ -51,6 +51,7 @@ read_payload_value AWS_SECRET_ACCESS_KEY
 export TF_VAR_aws_access_key_id="$AWS_ACCESS_KEY_ID"
 export TF_VAR_aws_secret_access_key="$AWS_SECRET_ACCESS_KEY"
 export APEX_SYNC_SKIP_ENV_FILE=1
+export APEX_SYNC_REMOTE_BOOTSTRAP=1
 export TF_IN_AUTOMATION=1
 
 echo "Starting Apex-Sync bootstrap for commit $EXPECTED_COMMIT"

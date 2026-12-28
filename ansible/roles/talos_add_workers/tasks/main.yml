@@ -1,0 +1,10 @@
+---
+- name: Install only fresh workers and verify Kubernetes node registration
+  ansible.builtin.command:
+    argv:
+      - "{{ ansible_playbook_python }}"
+      - "{{ talos_bootstrap_helper }}"
+      - workers
+    stdin: "{{ talos | to_json }}"
+  register: talos_workers_result
+  changed_when: "'changed' in talos_workers_result.stdout_lines"

@@ -18,6 +18,7 @@ terraform.rc
 .terraform
 .terraform.*
 !terraform/stack/main/.terraform.lock.hcl
+!terraform/stack/talos/.terraform.lock.hcl
 # Ansible
 *.retry
 ansible.log

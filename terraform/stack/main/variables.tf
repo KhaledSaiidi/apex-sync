@@ -57,8 +57,8 @@ variable "cluster_type" {
   }
 
   validation {
-    condition     = var.cluster_type != "talos"
-    error_message = "Talos bootstrap is unavailable until the VM module and Ansible play are wired in. Use cluster_type = \"kind\"."
+    condition     = var.cluster_type == "kind"
+    error_message = "This Terraform root manages Kind. Run scripts/bootstrap.sh to select the Talos stack."
   }
 }
 

@@ -1,0 +1,10 @@
+---
+- name: Install only control-plane nodes confirmed fresh
+  ansible.builtin.command:
+    argv:
+      - "{{ ansible_playbook_python }}"
+      - "{{ talos_bootstrap_helper }}"
+      - control-plane
+    stdin: "{{ talos | to_json }}"
+  register: talos_control_plane_result
+  changed_when: "'changed' in talos_control_plane_result.stdout_lines"

@@ -157,7 +157,7 @@ by the S3 Terraform backend.
 
 The main values to review before bootstrapping are:
 
-- `cluster_type` defaults to `kind`. Talos bootstrap is planned.
+- `cluster_type` defaults to `kind`. Select `talos` for local Kubernetes bring-up on libvirt.
 - `cluster_name` (optional; defaults to `apex-sync`)
 - `kubeconfig_path`
 - `kubernetes_node_image` (Kind node image; pin this to select the Kubernetes version)
@@ -250,6 +250,33 @@ Ansible then:
 5. Creates the Argo CD GitHub App repository secret.
 6. Creates the `route53-credentials-secret` in `cert-manager`.
 7. Applies the Terraform-rendered root Argo CD application.
+
+### Local Talos bring-up
+
+Set `cluster_type: talos` in `override-config/ansible.yaml`, review
+[`override-config/talos.yaml`](override-config/talos.yaml), and run the normal
+`scripts/bootstrap.sh` entry point on an isolated libvirt host with a separate
+Terraform workspace. The entry point uses `terraform/stack/talos` for Talos and
+`terraform/stack/main` for Kind. Both roots use the same S3 backend settings so
+bootstrap can reject a backend switch against occupied state. Along with the
+[libvirt module prerequisites](terraform/modules/talos_libvirt/README.md), the
+Talos host needs Ansible, kubectl, and HAProxy.
+
+The Talos play installs the control plane and workers, bootstraps etcd, and
+verifies the admin kubeconfig through the private HAProxy listener on libvirt's
+bridge address at port `7443`. The Terraform output `kubeconfig_path` points to
+the admin kubeconfig. The Talos platform setup and remote pipeline integration
+follow in later iterations. Registered nodes can remain `NotReady` until
+Cilium is installed.
+
+Keep `machine-config/secrets.yaml`, `talosconfig`, and the bootstrap markers in
+the private deployment directory under `terraform/stack/talos/artifacts/`.
+Re-running bootstrap after a partial install rechecks disk and node identity.
+If Talos accepted an etcd bootstrap request and the result is uncertain, the
+next run reconciles the existing membership. If it cannot confirm progress,
+inspect Talos etcd membership and the saved request before recovery. To rerun
+the Talos play alone, use the `ansible-vars.yaml` generated for that deployment
+as `--extra-vars @<path>` with `ansible/playbooks/bootstrap-talos.yml`.
 
 ## GitOps Flow
 

@@ -1,0 +1,31 @@
+---
+- name: Assert Talos bootstrap inputs are present
+  ansible.builtin.assert:
+    that:
+      - talos.control_plane | length > 0
+      - talos.kubeconfig_path == cluster.kubeconfig.local_path
+      - talos.state_dir is abs
+
+- name: Create a private directory for Talos credentials and machine configs
+  ansible.builtin.file:
+    path: "{{ talos.state_dir }}"
+    state: directory
+    mode: '0700'
+
+- name: Download the pinned Talos client
+  ansible.builtin.get_url:
+    url: "{{ talos.release.talosctl_url }}"
+    checksum: "sha256:{{ talos.release.talosctl_sha256 }}"
+    dest: "{{ talosctl_path }}"
+    mode: '0700'
+    timeout: 60
+
+- name: Reuse cluster secrets and render per-node machine configurations
+  ansible.builtin.command:
+    argv:
+      - "{{ ansible_playbook_python }}"
+      - "{{ talos_bootstrap_helper }}"
+      - configure
+    stdin: "{{ talos | to_json }}"
+  register: talos_configure_result
+  changed_when: "'changed' in talos_configure_result.stdout_lines"

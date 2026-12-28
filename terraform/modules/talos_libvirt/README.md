@@ -6,7 +6,7 @@ The caller configures `dmacvicar/libvirt` with `uri = "qemu:///system"` on the s
 
 ## Input and output mapping
 
-The scalar values in [override-config/talos.yaml](../../../override-config/talos.yaml) group into these Terraform inputs when a caller wires the module in.
+The [Talos root stack](../../stack/talos/main.tf) groups the scalar values in [override-config/talos.yaml](../../../override-config/talos.yaml) into these Terraform inputs.
 
 | Input | Values |
 | --- | --- |
