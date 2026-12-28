@@ -1,0 +1,27 @@
+<?xml version="1.0"?>
+<xsl:stylesheet xmlns:xsl="http://www.w3.org/1999/XSL/Transform" version="1.0">
+  <xsl:output method="xml" indent="yes"/>
+
+  <xsl:template match="@*|node()">
+    <xsl:copy><xsl:apply-templates select="@*|node()"/></xsl:copy>
+  </xsl:template>
+
+  <!-- Libvirt requires either OS-level or per-device boot order. -->
+  <xsl:template match="/domain/os/boot"/>
+
+  <xsl:template match="/domain/devices/disk[@device='disk' and target/@dev='vda']">
+    <xsl:copy>
+      <xsl:apply-templates select="@*|node()[not(self::boot or self::serial)]"/>
+      <serial>${root_disk_serial}</serial>
+      <boot order="1"/>
+    </xsl:copy>
+  </xsl:template>
+
+  <xsl:template match="/domain/devices/interface[1]">
+    <xsl:copy>
+      <xsl:apply-templates select="@*|node()[not(self::boot or self::model)]"/>
+      <model type="e1000e"/>
+      <boot order="2"/>
+    </xsl:copy>
+  </xsl:template>
+</xsl:stylesheet>

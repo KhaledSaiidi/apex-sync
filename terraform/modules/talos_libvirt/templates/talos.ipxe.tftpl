@@ -1,0 +1,6 @@
+#!ipxe
+dhcp || exit
+set base tftp://${gateway_ip}/releases/${boot_revision}
+kernel $${base}/vmlinuz-amd64 talos.platform=metal slab_nomerge pti=on ip=dhcp initrd=initramfs-amd64.xz console=tty0 console=ttyS0,115200 || exit
+initrd $${base}/initramfs-amd64.xz || exit
+boot

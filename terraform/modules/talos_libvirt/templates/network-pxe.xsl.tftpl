@@ -1,0 +1,18 @@
+<?xml version="1.0"?>
+<xsl:stylesheet xmlns:xsl="http://www.w3.org/1999/XSL/Transform" version="1.0">
+  <xsl:output method="xml" indent="yes"/>
+
+  <xsl:template match="@*|node()">
+    <xsl:copy><xsl:apply-templates select="@*|node()"/></xsl:copy>
+  </xsl:template>
+
+  <xsl:template match="/network/ip/dhcp">
+    <tftp root="${pxe_dir}"/>
+    <dhcp>
+      <range start="${first_ip}" end="${last_ip}"/>
+%{ for reservation in reservations ~}
+      <host mac="${reservation.mac}" name="${reservation.name}" ip="${reservation.ip}"/>
+%{ endfor ~}
+    </dhcp>
+  </xsl:template>
+</xsl:stylesheet>

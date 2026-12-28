@@ -1,0 +1,32 @@
+## Talos libvirt inputs. The root stack starts consuming these in iteration 3.
+talos_version: "v1.15.0"
+talos_kubernetes_version: "1.36.4"
+talos_kernel_sha256: "6d9e24eea19f13fdb3f37d3422962acb1c8087f013fa46f012424e4736aadc78"
+talos_initramfs_sha256: "ea1f12a52f1cf4e4fe006fb5da128a5cbf8bfe30346ba90000d3913092ba5cf0"
+talosctl_sha256: "609de34d0484df86edd70c75b6718e5de7260f11ca7b55cd68bc629d8fccd8da"
+talos_installer_sha256: "0ced61c779287b8d8f59df11b25d2bb82d60bc5804da609e510bb118de7bd1c2"
+
+talos_storage_base_path: "/var/lib/libvirt/images"
+talos_network_cidr: "10.10.45.0/24" # Host 1 is the libvirt bridge and TFTP server.
+talos_control_plane_first_host: 10
+talos_control_plane_last_host: 19
+talos_worker_first_host: 50
+talos_worker_last_host: 79
+talos_dhcp_first_host: 100
+talos_dhcp_last_host: 199
+talos_load_balancer_first_host: 200
+talos_load_balancer_last_host: 230
+
+talos_control_plane_count: 1
+talos_control_plane_vcpus: 2
+talos_control_plane_memory_mib: 8192
+talos_control_plane_root_disk_gib: 40
+talos_control_plane_data_disk_count: 0
+talos_control_plane_data_disk_gib: 64
+
+talos_worker_count: 1
+talos_worker_vcpus: 4
+talos_worker_memory_mib: 8192
+talos_worker_root_disk_gib: 60
+talos_worker_data_disk_count: 0
+talos_worker_data_disk_gib: 64
