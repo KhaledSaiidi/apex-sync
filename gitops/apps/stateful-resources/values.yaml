@@ -39,7 +39,7 @@ pxc:
       topologyKey: kubernetes.io/hostname
       whenUnsatisfiable: DoNotSchedule
   affinity:
-    antiAffinityTopologyKey: kubernetes.io/hostname
+    antiAffinityTopologyKey: "${ARGOCD_ENV_stateful_resources_anti_affinity}"
   podDisruptionBudget:
     maxUnavailable: 1
   persistence:
@@ -91,7 +91,7 @@ proxysql:
       topologyKey: kubernetes.io/hostname
       whenUnsatisfiable: DoNotSchedule
   affinity:
-    antiAffinityTopologyKey: kubernetes.io/hostname
+    antiAffinityTopologyKey: "${ARGOCD_ENV_stateful_resources_anti_affinity}"
   podDisruptionBudget:
     maxUnavailable: 1
   containerSecurityContext:

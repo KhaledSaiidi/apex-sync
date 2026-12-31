@@ -155,6 +155,8 @@ spec:
           value: "${cert_manager_cainjector_replicas}"
         - name: kiali_replicas
           value: "${kiali_replicas}"
+        - name: stateful_resources_anti_affinity
+          value: "${stateful_resources_anti_affinity}"
         - name: stateful_resources_pxc_replicas
           value: "${stateful_resources_pxc_replicas}"
         - name: stateful_resources_proxysql_replicas

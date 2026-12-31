@@ -32,7 +32,7 @@ spec:
             - name: GARAGE_LABEL_SELECTOR
               value: app.kubernetes.io/name=garage,app.kubernetes.io/instance=garage
             - name: GARAGE_REPLICA_COUNT
-              value: "3"
+              value: "${ARGOCD_ENV_garage_replicas}"
           resources:
             requests:
               cpu: "${ARGOCD_ENV_resource_garage_bootstrap_job_requests_cpu}"

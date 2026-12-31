@@ -9,7 +9,7 @@ metadata:
       - name: StorageType
         value: hostpath
       - name: BasePath
-        value: /var/openebs/apex-sync
+        value: ${ARGOCD_ENV_openebs_base_path}
 provisioner: openebs.io/local
 reclaimPolicy: Retain
 allowVolumeExpansion: true

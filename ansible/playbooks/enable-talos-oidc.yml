@@ -1,0 +1,113 @@
+---
+- name: Enable Kubernetes OIDC after Keycloak and RBAC are available
+  hosts: localhost
+  connection: local
+  gather_facts: false
+
+  tasks:
+    - name: Wait for the Talos RBAC application to reconcile
+      kubernetes.core.k8s_info:
+        kubeconfig: "{{ talos.kubeconfig_path }}"
+        api_version: argoproj.io/v1alpha1
+        kind: Application
+        namespace: argocd
+        name: kubernetes-api-oidc
+      register: oidc_rbac
+      until:
+        - oidc_rbac.resources | length == 1
+        - oidc_rbac.resources[0].spec.source.path == 'gitops/apps/kubernetes-api-oidc/rbac'
+        - oidc_rbac.resources[0].status.sync.status | default('') == 'Synced'
+        - oidc_rbac.resources[0].status.health.status | default('') == 'Healthy'
+      retries: 180
+      delay: 10
+
+    - name: Check Keycloak discovery from each control-plane guest network
+      kubernetes.core.k8s:
+        kubeconfig: "{{ talos.kubeconfig_path }}"
+        state: present
+        definition:
+          apiVersion: batch/v1
+          kind: Job
+          metadata:
+            generateName: oidc-discovery-
+            namespace: kubernetes-api-oidc
+          spec:
+            activeDeadlineSeconds: 900
+            ttlSecondsAfterFinished: 1800
+            backoffLimit: 0
+            template:
+              metadata:
+                annotations:
+                  sidecar.istio.io/inject: "false"
+              spec:
+                nodeName: "{{ item.name }}"
+                hostNetwork: true
+                dnsPolicy: Default
+                automountServiceAccountToken: false
+                securityContext:
+                  runAsNonRoot: true
+                  runAsUser: 65534
+                  seccompProfile:
+                    type: RuntimeDefault
+                restartPolicy: Never
+                tolerations:
+                  - key: node-role.kubernetes.io/control-plane
+                    operator: Exists
+                    effect: NoSchedule
+                containers:
+                  - name: discovery
+                    image: python:3.13-alpine
+                    securityContext:
+                      allowPrivilegeEscalation: false
+                      capabilities:
+                        drop: [ALL]
+                    command: [python, -c]
+                    args:
+                      - |
+                        import json, sys, time, urllib.request
+                        issuer = sys.argv[1]
+                        while True:
+                            try:
+                                with urllib.request.urlopen(issuer + '/.well-known/openid-configuration', timeout=10) as response:
+                                    discovery = json.load(response)
+                                if discovery['issuer'] == issuer and discovery['jwks_uri'].startswith(issuer + '/'):
+                                    with urllib.request.urlopen(discovery['jwks_uri'], timeout=10) as response:
+                                        if json.load(response)['keys']:
+                                            break
+                            except (OSError, ValueError, KeyError) as error:
+                                print(error, flush=True)
+                            time.sleep(10)
+                      - "{{ talos.oidc_issuer_url }}"
+      loop: "{{ talos.control_plane }}"
+      loop_control:
+        label: "{{ item.name }}"
+      register: oidc_discovery
+
+    - name: Require successful discovery on every control plane before changing authentication
+      kubernetes.core.k8s_info:
+        kubeconfig: "{{ talos.kubeconfig_path }}"
+        api_version: batch/v1
+        kind: Job
+        namespace: kubernetes-api-oidc
+        name: "{{ item.result.metadata.name }}"
+      loop: "{{ oidc_discovery.results }}"
+      loop_control:
+        label: "{{ item.item.name }}"
+      register: oidc_probe
+      until: >-
+        oidc_probe.resources | length == 1 and
+        (oidc_probe.resources[0].status.succeeded | default(0) | int > 0 or
+         oidc_probe.resources[0].status.failed | default(0) | int > 0)
+      failed_when: oidc_probe.resources | length == 1 and oidc_probe.resources[0].status.failed | default(0) | int > 0
+      retries: 95
+      delay: 10
+
+    - name: Reconcile Talos API authentication one control plane at a time
+      ansible.builtin.command:
+        argv:
+          - "{{ ansible_playbook_python }}"
+          - "{{ playbook_dir }}/../roles/talos_configure_cluster/files/bootstrap.py"
+          - oidc
+        stdin: "{{ talos | to_json }}"
+      register: talos_oidc
+      changed_when: "'changed' in talos_oidc.stdout_lines"

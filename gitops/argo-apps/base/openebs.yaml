@@ -19,6 +19,8 @@ spec:
     plugin:
       name: envsubst
       env:
+        - name: openebs_base_path
+          value: /var/openebs/apex-sync
         - name: openebs_version
           value: "${ARGOCD_ENV_openebs_version}"
         - name: openebs_localpv_replicas

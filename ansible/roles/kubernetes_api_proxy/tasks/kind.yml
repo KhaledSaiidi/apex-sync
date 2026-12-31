@@ -1,0 +1,25 @@
+---
+- name: Read Kind control-plane Docker IP
+  ansible.builtin.command:
+    argv:
+      - docker
+      - inspect
+      - --format
+      - "{% raw %}{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}{% endraw %}"
+      - "{{ kubernetes_api_proxy_control_plane_container }}"
+  register: kubernetes_api_proxy_control_plane_ip
+  changed_when: false
+
+- name: Assert Kind control-plane Docker IP is available
+  ansible.builtin.assert:
+    that:
+      - kubernetes_api_proxy_control_plane_ip.stdout | trim | regex_search('^[0-9]{1,3}(\.[0-9]{1,3}){3}$')
+    fail_msg: >-
+      Could not determine a valid Docker IP for
+      {{ kubernetes_api_proxy_control_plane_container }}.
+
+- name: Use the Docker address for the API backend
+  ansible.builtin.set_fact:
+    kubernetes_api_proxy_backends:
+      - name: control_plane
+        ip: "{{ kubernetes_api_proxy_control_plane_ip.stdout | trim }}"

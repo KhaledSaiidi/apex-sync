@@ -23,6 +23,8 @@ spec:
               cpu: "${ARGOCD_ENV_resource_openebs_hostpath_setup_limits_cpu}"
               memory: "${ARGOCD_ENV_resource_openebs_hostpath_setup_limits_memory}"
           env:
+            - name: OPENEBS_BASE_PATH
+              value: "${ARGOCD_ENV_openebs_base_path}"
             - name: OPENEBS_HOSTPATH_CHOWN_REQUESTS_CPU
               value: "${ARGOCD_ENV_resource_openebs_hostpath_chown_requests_cpu}"
             - name: OPENEBS_HOSTPATH_CHOWN_REQUESTS_MEMORY

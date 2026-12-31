@@ -100,6 +100,8 @@ class TalosBootstrap:
         self.secrets = self.state / "secrets.yaml"
         self.requested = self.state / "etcd-bootstrap-requested"
         self.initialized = self.state / "etcd-initialized"
+        self.oidc_patch = self.state / "oidc-requested"
+        self.oidc_issuer = handoff["oidc_issuer_url"]
         self.changed = False
 
     def talos(self, arguments, description, node=None, insecure=False):
@@ -174,7 +176,7 @@ class TalosBootstrap:
         if not self.secrets.exists():
             if self.talosconfig.exists() or self.kubeconfig.exists() or any(self.state.glob("*.yaml")) or any(
                 self.state.glob("*-installed")
-            ) or self.requested.exists() or self.initialized.exists():
+            ) or self.requested.exists() or self.initialized.exists() or self.oidc_patch.exists():
                 raise BootstrapError("Talos cluster secrets are missing. Restore the original secrets.yaml before retrying.")
             for node in self.nodes:
                 wait_for(f'{node["name"]} to prove it is a fresh VM before generating cluster secrets', lambda: self.fresh(node))
@@ -232,10 +234,49 @@ class TalosBootstrap:
         system_disk = self.spec(node, "SystemDisks.block.talos.dev", "system-disk")
         if system_disk.get("diskID") != disk["metadata"]["id"]:
             raise BootstrapError(f'{node["name"]} is using a different system disk than the intended root disk.')
-        config = self.spec(node, "MachineConfigs.config.talos.dev", "persistent")
-        if persistent_documents(config) != persistent_documents(self.config_path(node).read_text()):
-            raise BootstrapError(f'{node["name"]} has a different persisted machine config. Review the change before retrying.')
+        self.config_state(node)
         return True
+
+    def oidc_document(self):
+        return {
+            "apiVersion": "v1alpha1",
+            "kind": "KubeAuthenticationConfig",
+            "configuration": {
+                "apiVersion": "apiserver.config.k8s.io/v1",
+                "kind": "AuthenticationConfiguration",
+                "anonymous": {
+                    "enabled": True,
+                    "conditions": [{"path": path} for path in ("/livez", "/readyz", "/healthz")],
+                },
+                "jwt": [{
+                    "issuer": {"url": self.oidc_issuer, "audiences": ["kubectl"]},
+                    "claimMappings": {
+                        "username": {"claim": "email", "prefix": "oidc:"},
+                        "groups": {"claim": "groups", "prefix": "oidc:"},
+                    },
+                }],
+            },
+        }
+
+    def config_state(self, node):
+        config = self.spec(node, "MachineConfigs.config.talos.dev", "persistent")
+        current = persistent_documents(config)
+        base = self.config_path(node)
+        if current == persistent_documents(base.read_text()):
+            return "base"
+
+        # A retry can encounter either side of a previously requested OIDC
+        # change. Compare the entire config, including all unrelated documents.
+        if node in self.control_plane and self.oidc_patch.exists():
+            if yaml.safe_load(self.oidc_patch.read_text()) != self.oidc_document():
+                raise BootstrapError("The saved OIDC request differs from the configured issuer.")
+            expected = self.talos(
+                ["machineconfig", "patch", str(base), "--patch", f"@{self.oidc_patch}"],
+                f'rendering the expected OIDC configuration for {node["name"]}',
+            )
+            if current == persistent_documents(expected):
+                return "oidc"
+        raise BootstrapError(f'{node["name"]} has a different persisted machine config. Review the change before retrying.')
 
     def ensure_installed(self, node):
         marker = self.state / f'{node["name"]}-installed'
@@ -318,6 +359,42 @@ class TalosBootstrap:
             wait_for("the Kubernetes API via the private listener", lambda: self.kubeconfig_ready(staged))
             self.changed |= publish_private(self.kubeconfig, staged.read_bytes())
 
+    def admin_ready(self, node):
+        # Probe this API server directly so another healthy HAProxy backend
+        # cannot mask a failed rollout. Also check the private admin endpoint.
+        direct_server = f'--server=https://{node["ip"]}:6443'
+        self.kubectl(self.kubeconfig, direct_server, "get", "--raw=/readyz")
+        self.kubectl(self.kubeconfig, direct_server, "get", "node", node["name"], "-o", "name")
+        self.kubectl(self.kubeconfig, "get", "node", node["name"], "-o", "name")
+        return True
+
+    def enable_oidc(self):
+        if not self.oidc_issuer.startswith("https://"):
+            raise BootstrapError("The Kubernetes OIDC issuer must use HTTPS.")
+        if self.oidc_patch.exists() and yaml.safe_load(self.oidc_patch.read_text()) != self.oidc_document():
+            raise BootstrapError("The saved OIDC request differs from the configured issuer.")
+
+        for node in self.control_plane:
+            if not self.installed(node):
+                raise BootstrapError(f'{node["name"]} is not running.')
+            wait_for(f'admin access on {node["name"]}', lambda: self.admin_ready(node))
+
+        # Record the exact requested change before the first RPC. If a response
+        # is lost, the next run checks persisted state before sending another.
+        self.changed |= publish_private(self.oidc_patch, yaml.safe_dump(self.oidc_document()).encode())
+        for node in self.control_plane:
+            if self.config_state(node) == "base":
+                self.talos(
+                    ["patch", "machineconfig", "--mode=no-reboot", "--patch", f"@{self.oidc_patch}"],
+                    f'enabling OIDC on {node["name"]}', node,
+                )
+                self.changed = True
+            wait_for(
+                f'OIDC configuration on {node["name"]}',
+                lambda: self.config_state(node) == "oidc",
+            )
+            wait_for(f'admin access after OIDC on {node["name"]}', lambda: self.admin_ready(node))
+
     def install_workers(self):
         for node in self.workers:
             self.ensure_installed(node)
@@ -345,6 +422,7 @@ def main():
         "control-plane": bootstrap.install_control_plane,
         "bootstrap": bootstrap.bootstrap,
         "workers": bootstrap.install_workers,
+        "oidc": bootstrap.enable_oidc,
     }
     with (bootstrap.state / ".bootstrap.lock").open("a") as lock:
         try:

@@ -50,6 +50,8 @@ spec:
           value: "${ARGOCD_ENV_stateful_resources_pg_backup_retention_full_type}"
         - name: base_domain
           value: "${ARGOCD_ENV_base_domain}"
+        - name: stateful_resources_anti_affinity
+          value: "${ARGOCD_ENV_stateful_resources_anti_affinity}"
         - name: stateful_resources_pxc_replicas
           value: "${ARGOCD_ENV_stateful_resources_pxc_replicas}"
         - name: stateful_resources_proxysql_replicas

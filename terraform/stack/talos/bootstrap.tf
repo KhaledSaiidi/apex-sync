@@ -3,7 +3,14 @@ locals {
   ansible_requirements = "${local.repo_root}/ansible/requirements.yml"
   ansible_collections  = "${local.artifacts_dir}/ansible-collections"
   ansible_tmp          = "${local.artifacts_dir}/ansible-tmp"
-  platform_roles       = ["bootstrap_tooling", "cilium_install", "argocd_install", "gitops_root_app"]
+  oidc_playbook        = "${local.repo_root}/ansible/playbooks/enable-talos-oidc.yml"
+  platform_roles       = ["bootstrap_tooling", "kubernetes_api_proxy", "cilium_install", "argocd_install", "gitops_root_app"]
+  ansible_environment = {
+    ANSIBLE_COLLECTIONS_PATH   = local.ansible_collections
+    ANSIBLE_LOCAL_TEMP         = local.ansible_tmp
+    ANSIBLE_PYTHON_INTERPRETER = local.platform_config.ansible_python_interpreter
+    APEX_SYNC_VARS             = local_file.ansible_vars.filename
+  }
   ansible_sources = sort(concat(
     ["ansible.cfg", "ansible/playbooks/bootstrap.yml", "ansible/playbooks/bootstrap-talos.yml"],
     tolist(fileset(local.repo_root, "ansible/roles/talos_*/**")),
@@ -70,14 +77,26 @@ resource "terraform_data" "bootstrap_ansible" {
   provisioner "local-exec" {
     command     = "umask 077 && mkdir -p -- \"$ANSIBLE_LOCAL_TEMP\" && ansible-playbook --inventory 'localhost,' --connection local \"$APEX_SYNC_PLAYBOOK\" --extra-vars \"@$APEX_SYNC_VARS\" --extra-vars \"@$APEX_SYNC_PLATFORM_VARS\""
     working_dir = local.repo_root
-    environment = {
-      ANSIBLE_COLLECTIONS_PATH   = local.ansible_collections
-      ANSIBLE_LOCAL_TEMP         = local.ansible_tmp
-      ANSIBLE_PYTHON_INTERPRETER = local.platform_config.ansible_python_interpreter
-      APEX_SYNC_PLAYBOOK         = local.ansible_playbook
-      APEX_SYNC_VARS             = local_file.ansible_vars.filename
-      APEX_SYNC_PLATFORM_VARS    = local_sensitive_file.platform_vars.filename
-    }
+    environment = merge(local.ansible_environment, {
+      APEX_SYNC_PLAYBOOK      = local.ansible_playbook
+      APEX_SYNC_PLATFORM_VARS = local_sensitive_file.platform_vars.filename
+    })
+  }
+}
+
+# A failed issuer check or partial OIDC rollout can be retried independently.
+resource "terraform_data" "talos_oidc" {
+  triggers_replace = {
+    bootstrap = terraform_data.bootstrap_ansible.id
+    playbook  = filesha256(local.oidc_playbook)
+  }
+
+  provisioner "local-exec" {
+    command     = "umask 077 && ansible-playbook --inventory 'localhost,' --connection local \"$APEX_SYNC_PLAYBOOK\" --extra-vars \"@$APEX_SYNC_VARS\""
+    working_dir = local.repo_root
+    environment = merge(local.ansible_environment, {
+      APEX_SYNC_PLAYBOOK = local.oidc_playbook
+    })
   }
 }
 

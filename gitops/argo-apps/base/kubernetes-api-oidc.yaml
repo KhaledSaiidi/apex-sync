@@ -4,8 +4,7 @@ metadata:
   name: kubernetes-api-oidc
   namespace: argocd
   annotations:
-    # Keycloak and its realm import must be available before the API server
-    # attempts OIDC discovery.
+    # The Kind hook and the Talos activation play both require the Keycloak realm.
     argocd.argoproj.io/sync-wave: "23"
   labels:
     app.kubernetes.io/name: kubernetes-api-oidc

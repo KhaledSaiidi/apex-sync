@@ -98,6 +98,7 @@ resource "local_file" "argocd_root_app" {
     cert_manager_webhook_replicas                    = var.cert_manager_webhook_replicas
     cert_manager_cainjector_replicas                 = var.cert_manager_cainjector_replicas
     kiali_replicas                                   = var.kiali_replicas
+    stateful_resources_anti_affinity                 = "kubernetes.io/hostname"
     stateful_resources_pxc_replicas                  = var.stateful_resources_pxc_replicas
     stateful_resources_proxysql_replicas             = var.stateful_resources_proxysql_replicas
     stateful_resources_pg_replicas                   = var.stateful_resources_pg_replicas

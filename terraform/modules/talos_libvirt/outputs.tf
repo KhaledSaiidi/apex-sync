@@ -25,7 +25,7 @@ output "worker_nodes" {
 }
 
 output "network" {
-  description = "NAT network and the address range reserved for a future load balancer."
+  description = "NAT network and the address range reserved for MetalLB."
   value = {
     name                   = libvirt_network.talos.name
     cidr                   = local.network_cidr

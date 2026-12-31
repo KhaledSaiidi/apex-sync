@@ -9,30 +9,20 @@
       - kubernetes_api_proxy_oidc_kubeconfig | length > 0
       - kubernetes_api_proxy_oidc_issuer_url | length > 0
 
-- name: Read Kind control-plane Docker IP
-  ansible.builtin.command:
-    argv:
-      - docker
-      - inspect
-      - --format
-      - "{% raw %}{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}{% endraw %}"
-      - "{{ kubernetes_api_proxy_control_plane_container }}"
-  register: kubernetes_api_proxy_control_plane_ip
-  changed_when: false
+- name: Discover the Kind control plane
+  ansible.builtin.import_tasks: kind.yml
+  when: talos is not defined
 
-- name: Assert Kind control-plane Docker IP is available
-  ansible.builtin.assert:
-    that:
-      - kubernetes_api_proxy_control_plane_ip.stdout | trim | regex_search('^[0-9]{1,3}(\.[0-9]{1,3}){3}$')
-    fail_msg: >-
-      Could not determine a valid Docker IP for
-      {{ kubernetes_api_proxy_control_plane_container }}.
+- name: Configure the Talos public gateway
+  ansible.builtin.import_tasks: talos.yml
+  when: talos is defined
 
 - name: Add Kubernetes API TCP passthrough to HAProxy
   become: true
   ansible.builtin.blockinfile:
     path: "{{ kubernetes_api_proxy_haproxy_config }}"
     marker: "# {mark} APEX-SYNC KUBERNETES API"
+    validate: haproxy -c -f %s
     block: |
       frontend kubernetes_api
         bind *:{{ kubernetes_api_proxy_port }}
@@ -42,25 +32,17 @@
       backend kubernetes_api
         mode tcp
         option tcp-check
-        server control_plane {{ kubernetes_api_proxy_control_plane_ip.stdout | trim }}:6443 check
+      {% for node in kubernetes_api_proxy_backends %}
+        server {{ node.name }} {{ node.ip }}:6443 check
+      {% endfor %}
   register: kubernetes_api_proxy_haproxy_config_result
-
-- name: Validate HAProxy configuration
-  become: true
-  ansible.builtin.command:
-    argv:
-      - haproxy
-      - -c
-      - -f
-      - "{{ kubernetes_api_proxy_haproxy_config }}"
-  changed_when: false
 
 - name: Reload HAProxy with Kubernetes API TCP passthrough
   become: true
   ansible.builtin.service:
     name: haproxy
     state: reloaded
-  when: kubernetes_api_proxy_haproxy_config_result.changed
+  when: kubernetes_api_proxy_haproxy_config_result.changed or talos is defined
 
 - name: Read the local bootstrap kubeconfig
   ansible.builtin.command:
@@ -77,48 +59,57 @@
   changed_when: false
   no_log: true
 
-- name: Write the remote Kubernetes API kubeconfig
-  ansible.builtin.copy:
-    content: "{{ kubernetes_api_proxy_kubeconfig.stdout }}\n"
-    dest: "{{ kubernetes_api_proxy_remote_kubeconfig }}"
-    mode: "0600"
+- name: Resolve the selected context and cluster from the minified kubeconfig
+  ansible.builtin.set_fact:
+    kubernetes_api_proxy_config: "{{ kubernetes_api_proxy_kubeconfig.stdout | from_yaml }}"
   no_log: true
 
-- name: Point the remote kubeconfig at the HAProxy API endpoint
+- name: Derive the remote cluster key and certificate authority
+  ansible.builtin.set_fact:
+    kubernetes_api_proxy_cluster_key: "{{ kubernetes_api_proxy_config.contexts[0].context.cluster }}"
+    kubernetes_api_proxy_ca_data: "{{ kubernetes_api_proxy_config.clusters[0].cluster['certificate-authority-data'] }}"
+  no_log: true
+
+- name: Require a single matching context and a trusted API certificate
+  ansible.builtin.assert:
+    that:
+      - kubernetes_api_proxy_config.contexts | length == 1
+      - kubernetes_api_proxy_config.contexts[0].name == kubernetes_api_proxy_config['current-context']
+      - kubernetes_api_proxy_config.clusters | length == 1
+      - kubernetes_api_proxy_config.clusters[0].name == kubernetes_api_proxy_cluster_key
+      - kubernetes_api_proxy_ca_data | length > 0
+      - not kubernetes_api_proxy_config.clusters[0].cluster['insecure-skip-tls-verify'] | default(false)
+  no_log: true
+
+- name: Write the remote admin kubeconfig with the public API endpoint
+  ansible.builtin.copy:
+    content: "{{ kubernetes_api_proxy_config | combine({'clusters': [remote_cluster]}) | to_nice_yaml }}"
+    dest: "{{ kubernetes_api_proxy_remote_kubeconfig }}"
+    mode: "0600"
+  vars:
+    remote_cluster:
+      name: "{{ kubernetes_api_proxy_cluster_key }}"
+      cluster:
+        server: "https://{{ kubernetes_api_proxy_dns_name }}:{{ kubernetes_api_proxy_port }}"
+        certificate-authority-data: "{{ kubernetes_api_proxy_ca_data }}"
+  no_log: true
+
+- name: Verify the public TLS name through the local HAProxy listener
   ansible.builtin.command:
     argv:
       - kubectl
       - --kubeconfig
       - "{{ kubernetes_api_proxy_remote_kubeconfig }}"
-      - config
-      - set-cluster
-      - "kind-{{ kubernetes_api_proxy_cluster_name }}"
-      - "--server=https://{{ kubernetes_api_proxy_dns_name }}:{{ kubernetes_api_proxy_port }}"
+      - "--server=https://127.0.0.1:{{ kubernetes_api_proxy_port }}"
+      - "--tls-server-name={{ kubernetes_api_proxy_dns_name }}"
+      - --request-timeout=10s
+      - get
+      - --raw=/readyz
+  register: kubernetes_api_proxy_ready
+  until: kubernetes_api_proxy_ready.rc == 0
+  retries: 12
+  delay: 5
   changed_when: false
-  no_log: true
-
-- name: Read the Kubernetes API certificate authority data
-  ansible.builtin.command:
-    argv:
-      - kubectl
-      - --kubeconfig
-      - "{{ kubernetes_api_proxy_source_kubeconfig }}"
-      - config
-      - view
-      - --raw
-      - --flatten
-      - --minify
-      - -o
-      - jsonpath={.clusters[0].cluster.certificate-authority-data}
-  register: kubernetes_api_proxy_ca_data
-  changed_when: false
-  no_log: true
-
-- name: Assert Kubernetes API certificate authority data is available
-  ansible.builtin.assert:
-    that:
-      - kubernetes_api_proxy_ca_data.stdout | trim | length > 0
-    fail_msg: Could not read certificate authority data from the bootstrap kubeconfig.
 
 - name: Write the credential-free OIDC kubeconfig artifact
   ansible.builtin.copy:
@@ -128,10 +119,10 @@
       apiVersion: v1
       kind: Config
       clusters:
-        - name: kind-{{ kubernetes_api_proxy_cluster_name }}
+        - name: {{ kubernetes_api_proxy_cluster_key }}
           cluster:
             server: https://{{ kubernetes_api_proxy_dns_name }}:{{ kubernetes_api_proxy_port }}
-            certificate-authority-data: {{ kubernetes_api_proxy_ca_data.stdout | trim }}
+            certificate-authority-data: {{ kubernetes_api_proxy_ca_data }}
       users:
         - name: oidc
           user:
@@ -147,8 +138,8 @@
                 - --oidc-extra-scope=groups
                 - --token-cache-storage=keyring
       contexts:
-        - name: oidc@kind-{{ kubernetes_api_proxy_cluster_name }}
+        - name: oidc@{{ kubernetes_api_proxy_cluster_key }}
           context:
-            cluster: kind-{{ kubernetes_api_proxy_cluster_name }}
+            cluster: {{ kubernetes_api_proxy_cluster_key }}
             user: oidc
-      current-context: oidc@kind-{{ kubernetes_api_proxy_cluster_name }}
+      current-context: oidc@{{ kubernetes_api_proxy_cluster_key }}

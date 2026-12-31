@@ -2,16 +2,30 @@ locals {
   config_files = sort(fileset(local.repo_root, "override-config/*.y*ml"))
   config       = merge([for file in local.config_files : yamldecode(file("${local.repo_root}/${file}"))]...)
 
+  # Garage requires a distinct node per replica. The two-VM lab cannot
+  # provide three failure domains for Garage or Percona.
+  two_node_lab = local.custom_config.talos_control_plane_count + local.custom_config.talos_worker_count == 2
+  lab_config = local.two_node_lab ? {
+    garage_replicas                       = "1"
+    garage_replication_factor             = "1"
+    stateful_resources_pg_replicas        = "1"
+    stateful_resources_pgbouncer_replicas = "1"
+    keycloak_replicas                     = "1"
+  } : {}
+
   # Talos starts with neither Flannel nor kube-proxy. Cilium reaches the API
   # through the node-local KubePrism listener configured by the Talos play.
-  platform_config = merge(local.config, {
-    cilium_ipam_mode                = "kubernetes"
-    cilium_k8s_service_host         = "localhost"
-    cilium_k8s_service_port         = "7445"
-    cilium_kube_proxy_replacement   = "true"
-    argocd_server_service_type      = "ClusterIP"
-    gitops_root_app_path            = "gitops/argo-apps/overlays/talos/root"
-    gitops_root_app_target_revision = coalesce(try(local.config.talos_gitops_target_revision, null), local.config.gitops_root_app_target_revision)
+  platform_config = merge(local.config, local.lab_config, {
+    stateful_resources_anti_affinity = local.two_node_lab ? "none" : "kubernetes.io/hostname"
+    cilium_ipam_mode                 = "kubernetes"
+    cilium_k8s_service_host          = "localhost"
+    cilium_k8s_service_port          = "7445"
+    cilium_kube_proxy_replacement    = "true"
+    argocd_server_service_type       = "ClusterIP"
+    metallb_addresses_start          = module.talos_libvirt.network.load_balancer_first_ip
+    metallb_addresses_end            = module.talos_libvirt.network.load_balancer_last_ip
+    gitops_root_app_path             = "gitops/argo-apps/overlays/talos/root"
+    gitops_root_app_target_revision  = coalesce(try(local.config.talos_gitops_target_revision, null), local.config.gitops_root_app_target_revision)
   })
 
   cilium_values_template = file("${local.repo_root}/gitops/apps/cilium-talos/values.yaml")
@@ -57,7 +71,7 @@ resource "local_sensitive_file" "platform_vars" {
     kubernetes_api_dns_name             = local.talos_bootstrap.public_api_dns_name
     kubernetes_api_kubeconfig_path      = "${local.artifacts_dir}/remote-kubeconfig.yaml"
     kubernetes_api_oidc_kubeconfig_path = "${local.artifacts_dir}/kubectl-oidc-kubeconfig.yaml"
-    kubernetes_api_oidc_issuer_url      = "https://keycloak.${local.platform_config.base_domain}/realms/oidc"
+    kubernetes_api_oidc_issuer_url      = local.talos_bootstrap.oidc_issuer_url
     cluster_name                        = var.cluster_name
     argocd_values_local_path            = local_file.argocd_values.filename
     gitops_root_app_manifest_path       = local_file.argocd_root_app.filename

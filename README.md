@@ -5,7 +5,7 @@ to Argo CD.
 
 The repo is organized around a short bootstrap phase and a longer GitOps phase:
 
-1. Ensure Docker is running on the bootstrap host.
+1. Prepare Docker for Kind or libvirt and HAProxy for Talos.
 2. Review the tracked baseline values in `override-config/`.
 3. Create `.env.bootstrap` for sensitive bootstrap inputs.
 4. Run `scripts/bootstrap.sh`.
@@ -157,7 +157,7 @@ by the S3 Terraform backend.
 
 The main values to review before bootstrapping are:
 
-- `cluster_type` defaults to `kind`. Select `talos` for local Kubernetes, Cilium, and Argo CD bootstrap on libvirt.
+- `cluster_type` defaults to `kind`. Select `talos` for local platform bootstrap on libvirt.
 - `cluster_name` (optional; defaults to `apex-sync`)
 - `kubeconfig_path`
 - `kubernetes_node_image` (Kind node image; pin this to select the Kubernetes version)
@@ -271,11 +271,30 @@ bridge address at port `7443`. The Terraform output `kubeconfig_path` points to
 the admin kubeconfig. The shared platform play then installs Cilium with the
 [Talos chart values](gitops/apps/cilium-talos/values.yaml), checks node readiness
 and DNS, and installs Argo CD as a `ClusterIP` service. The Talos root
-Application uses the [Talos bootstrap overlay](gitops/argo-apps/overlays/talos/root)
-to reconcile the same Cilium values. Set `talos_gitops_target_revision` to a
-published branch, tag, or commit that contains that overlay, or leave it empty
-to inherit `gitops_root_app_target_revision`. Public gateway, storage, OIDC,
-and remote pipeline integration follow in later iterations.
+Application uses the [Talos overlay](gitops/argo-apps/overlays/talos/root)
+to reconcile the shared platform with Talos-specific Cilium, storage and OIDC
+settings. Set `talos_gitops_target_revision` to a published branch, tag, or
+commit containing these manifests, or leave it empty to inherit
+`gitops_root_app_target_revision`.
+
+Use a dedicated domain and gateway address for the isolated deployment.
+Configure `base_domain`, `public_gateway_dns_target` and the API hostname in
+`override-config/gitops.yaml`. The control-plane guests need DNS and HTTPS
+access to the public Keycloak issuer through the gateway. HAProxy forwards
+TCP/80 and TCP/443 to Istio NodePorts `30080` and `30443` on the Talos VMs.
+The public API listener on TCP/6443 uses all control-plane VMs. The private
+listener on the bridge stays on TCP/7443.
+
+MetalLB uses the reserved libvirt range, by default
+`10.10.45.200–10.10.45.230`. OpenEBS LocalPV stores data under
+`/var/lib/openebs/apex-sync` on each VM's persistent root disk. Size the disks
+for the workloads and keep the disks with their nodes. Optional data disks
+are separate from this path.
+
+The two-VM lab uses one replica each for Garage, PostgreSQL, PgBouncer and
+Keycloak. Garage stores one copy of each object, and MySQL and ProxySQL
+replicas can share nodes. Use at least three VMs for the standard replication
+settings. Remote bootstrap automation still targets Kind.
 
 Keep `machine-config/secrets.yaml`, `talosconfig`, and the bootstrap markers in
 the private deployment directory under `terraform/stack/talos/artifacts/`.
@@ -285,6 +304,22 @@ next run reconciles the existing membership. If it cannot confirm progress,
 inspect Talos etcd membership and the saved request before recovery. To rerun
 the Talos play alone, use the `ansible-vars.yaml` generated for that deployment
 as `--extra-vars @<path>` with `ansible/playbooks/bootstrap-talos.yml`.
+
+Terraform runs [Talos OIDC activation](ansible/playbooks/enable-talos-oidc.yml)
+as a separate step. After the shared RBAC application syncs, a short-lived
+Job on each control plane checks Keycloak discovery and signing keys from the
+guest network. The play applies Talos 1.15 `KubeAuthenticationConfig` one node
+at a time and checks admin access before proceeding. Keep the private
+`machine-config/oidc-requested` file so a retry can recognize an applied patch.
+Rerun `scripts/bootstrap.sh` after resolving an issuer or network failure.
+To retry just OIDC from the repository root, use the deployment directory
+under `terraform/stack/talos/artifacts/<workspace>/<cluster>` as `deployment`.
+
+```sh
+ANSIBLE_COLLECTIONS_PATH="$deployment/ansible-collections" \
+  ansible-playbook -i localhost, -c local ansible/playbooks/enable-talos-oidc.yml \
+  --extra-vars "@$deployment/ansible-vars.yaml"
+```
 
 ## GitOps Flow
 
@@ -488,10 +523,12 @@ The commands above use the default repository-root path produced by
 
 Bootstrap derives the API hostname from `kubernetes_api_subdomain` and
 `base_domain`; the default is `api.kube-forge.com`. Kind includes this hostname
-in the API server certificate, and the bootstrap configures HAProxy to pass TCP
-port `6443` through to the Kind control plane. It also writes a remote-client
-kubeconfig next to the local bootstrap kubeconfig, by default
-`kind-api-kubeconfig.yaml`.
+in the API server certificate, and Talos includes it in each control-plane
+certificate. Bootstrap checks the public TLS name through HAProxy and uses the
+selected kubeconfig context to identify the cluster. Kind writes
+`kind-api-kubeconfig.yaml` next to the local kubeconfig. Talos writes
+`remote-kubeconfig.yaml` and the credential-free `kubectl-oidc-kubeconfig.yaml`
+in its deployment directory.
 
 Ensure the derived API hostname resolves to the VM public IP (the existing
 wildcard DNS record for `base_domain` may already do so) and allow inbound
@@ -502,7 +539,7 @@ channel.
 
 ## Kubernetes OIDC Activation
 
-After Argo CD has deployed Keycloak and its public HTTPS route, the
+On Kind, after Argo CD has deployed Keycloak and its public HTTPS route, the
 `kubernetes-api-oidc` Argo CD application runs a short-lived sync hook on the
 Kind control-plane node. The hook verifies Keycloak OIDC discovery from the
 node network, then atomically adds the Kubernetes API server OIDC arguments.
@@ -511,15 +548,15 @@ The hook has no Kubernetes API credentials; its privileged host-path mount is
 limited to the kubeadm static-pod manifest directory, and its script only
 modifies the kube-apiserver manifest. The Job is removed after success.
 
-The same application binds the Keycloak Kubernetes groups to cluster-wide RBAC:
+Both backends use the same Keycloak group bindings for cluster-wide RBAC:
 `KubernetesReadOnly` uses the built-in `view` role (which excludes Secrets),
 `KubernetesDeveloper` adds secret-read and selected workload-edit permissions,
 and `KubernetesAdmin` uses `cluster-admin`.
 
-When the bootstrap GitHub Actions workflow is enabled, it waits for this OIDC
-activation before publishing the `kubectl-oidc-kubeconfig-<commit>` artifact.
-The artifact contains no user credential. Install the `kubelogin` plugin once
-(the Krew plugin name is `oidc-login`), then use the downloaded file:
+The Kind GitHub Actions workflow publishes the `kubectl-oidc-kubeconfig-<commit>`
+artifact after bootstrap. On Talos, use the local artifact after OIDC activation.
+Both files are credential-free. Install the `kubelogin` plugin once
+(the Krew plugin name is `oidc-login`), then use the OIDC kubeconfig:
 
 ```bash
 KUBECONFIG=kubectl-oidc-kubeconfig.yaml kubectl get pods -A

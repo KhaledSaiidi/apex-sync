@@ -46,6 +46,7 @@ locals {
     api_host            = module.talos_libvirt.network.gateway_ip
     api_port            = 7443
     public_api_dns_name = "${local.gitops_config.kubernetes_api_subdomain}.${local.gitops_config.base_domain}"
+    oidc_issuer_url     = "https://keycloak.${local.gitops_config.base_domain}/realms/oidc"
     cilium_values_path  = local_file.cilium_values.filename
     control_plane       = module.talos_libvirt.control_plane_nodes
     workers             = module.talos_libvirt.worker_nodes

@@ -66,7 +66,7 @@ The source links below assume `apex-sync` and `OpenStack-Talos-Control` are sibl
 
 **Done when** an isolated Talos deployment serves a gateway route, provisions and remounts a PVC, and accepts remote API access with both the admin kubeconfig and a Keycloak user. On a three-control-plane deployment, verify API access continues with one control-plane VM unavailable.
 
-[API proxy and kubeconfig generation](../ansible/roles/kubernetes_api_proxy/tasks/main.yml) · [Public HAProxy](../scripts/haproxy-public-gateway.cfg) · [MetalLB pool](../gitops/apps/metallb/metallb-pool.yaml) · [OpenEBS hostpath setup](../gitops/apps/openebs/scripts/setup-hostpath.sh) · [Kind OIDC hook](../gitops/apps/kubernetes-api-oidc/oidc-enable-hook.yaml)
+[API proxy and kubeconfig generation](../ansible/roles/kubernetes_api_proxy/tasks/main.yml) · [Public HAProxy](../scripts/haproxy-public-gateway.cfg) · [MetalLB pool](../gitops/apps/metallb/metallb-pool.yaml) · [OpenEBS hostpath setup](../gitops/apps/openebs/scripts/setup-hostpath.sh) · [Kind OIDC hook](../gitops/apps/kubernetes-api-oidc/oidc-enable-hook.yaml) · [Talos OIDC activation](../ansible/playbooks/enable-talos-oidc.yml) · [Talos authentication configuration](https://docs.siderolabs.com/talos/v1.15/reference/configuration/kubernetes/kubeauthenticationconfig)
 
 ## Iteration 6 — Finish local and remote operations and rollout
 

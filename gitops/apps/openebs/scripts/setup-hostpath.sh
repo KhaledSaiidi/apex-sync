@@ -1,6 +1,7 @@
 #!/bin/sh
 set -eu
 
+base_path="${OPENEBS_BASE_PATH:?missing OPENEBS_BASE_PATH}"
 chown_requests_cpu="${OPENEBS_HOSTPATH_CHOWN_REQUESTS_CPU:?missing OPENEBS_HOSTPATH_CHOWN_REQUESTS_CPU}"
 chown_requests_memory="${OPENEBS_HOSTPATH_CHOWN_REQUESTS_MEMORY:?missing OPENEBS_HOSTPATH_CHOWN_REQUESTS_MEMORY}"
 chown_limits_cpu="${OPENEBS_HOSTPATH_CHOWN_LIMITS_CPU:?missing OPENEBS_HOSTPATH_CHOWN_LIMITS_CPU}"
@@ -38,18 +39,17 @@ spec:
             - sh
             - -c
             - |
-              mkdir -p /host/var/openebs/apex-sync
-              chmod 0777 /host/var/openebs/apex-sync
+              chmod 0777 /data
           securityContext:
             runAsUser: 0
           volumeMounts:
-            - name: host-root
-              mountPath: /host
+            - name: openebs-data
+              mountPath: /data
       volumes:
-        - name: host-root
+        - name: openebs-data
           hostPath:
-            path: /
-            type: Directory
+            path: "$base_path"
+            type: DirectoryOrCreate
 EOF
 done
 
