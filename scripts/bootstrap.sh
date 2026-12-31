@@ -114,31 +114,29 @@ case "$cluster_type" in
 esac
 
 if [[ "$cluster_type" == "talos" && "${APEX_SYNC_REMOTE_BOOTSTRAP:-0}" == "1" ]]; then
-  echo 'Talos currently supports local Kubernetes bring-up. The remote platform workflow requires cluster_type: kind.' >&2
+  echo 'Talos bootstrap currently runs locally. The remote platform workflow requires cluster_type: kind.' >&2
   exit 1
 fi
 
-if [[ "$cluster_type" == "kind" ]]; then
-  required_vars=(
-    TF_VAR_github_app_id
-    TF_VAR_github_app_installation_id
-    TF_VAR_github_app_private_key
-    TF_VAR_aws_access_key_id
-    TF_VAR_aws_secret_access_key
-    AWS_ACCESS_KEY_ID
-    AWS_SECRET_ACCESS_KEY
-  )
-  missing_vars=()
-  for required_var in "${required_vars[@]}"; do
-    if [[ -z "${!required_var:-}" ]]; then
-      missing_vars+=("$required_var")
-    fi
-  done
-  if [[ "${#missing_vars[@]}" -gt 0 ]]; then
-    echo "Missing required bootstrap environment variables:"
-    printf '  - %s\n' "${missing_vars[@]}"
-    exit 1
+required_vars=(
+  TF_VAR_github_app_id
+  TF_VAR_github_app_installation_id
+  TF_VAR_github_app_private_key
+  TF_VAR_aws_access_key_id
+  TF_VAR_aws_secret_access_key
+  AWS_ACCESS_KEY_ID
+  AWS_SECRET_ACCESS_KEY
+)
+missing_vars=()
+for required_var in "${required_vars[@]}"; do
+  if [[ -z "${!required_var:-}" ]]; then
+    missing_vars+=("$required_var")
   fi
+done
+if [[ "${#missing_vars[@]}" -gt 0 ]]; then
+  echo "Missing required bootstrap environment variables:"
+  printf '  - %s\n' "${missing_vars[@]}"
+  exit 1
 fi
 
 # Match both the original module address and indexed instances after the move.

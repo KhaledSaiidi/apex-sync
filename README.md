@@ -157,7 +157,7 @@ by the S3 Terraform backend.
 
 The main values to review before bootstrapping are:
 
-- `cluster_type` defaults to `kind`. Select `talos` for local Kubernetes bring-up on libvirt.
+- `cluster_type` defaults to `kind`. Select `talos` for local Kubernetes, Cilium, and Argo CD bootstrap on libvirt.
 - `cluster_name` (optional; defaults to `apex-sync`)
 - `kubeconfig_path`
 - `kubernetes_node_image` (Kind node image; pin this to select the Kubernetes version)
@@ -260,14 +260,22 @@ Terraform workspace. The entry point uses `terraform/stack/talos` for Talos and
 `terraform/stack/main` for Kind. Both roots use the same S3 backend settings so
 bootstrap can reject a backend switch against occupied state. Along with the
 [libvirt module prerequisites](terraform/modules/talos_libvirt/README.md), the
-Talos host needs Ansible, kubectl, and HAProxy.
+Talos host needs Ansible, kubectl, HAProxy, and the `kubernetes`, `PyYAML`, and
+`jsonpatch` packages for the configured Ansible Python interpreter. Configure
+the GitHub App and AWS inputs as for Kind. Use at least one worker for the
+platform workloads.
 
 The Talos play installs the control plane and workers, bootstraps etcd, and
 verifies the admin kubeconfig through the private HAProxy listener on libvirt's
 bridge address at port `7443`. The Terraform output `kubeconfig_path` points to
-the admin kubeconfig. The Talos platform setup and remote pipeline integration
-follow in later iterations. Registered nodes can remain `NotReady` until
-Cilium is installed.
+the admin kubeconfig. The shared platform play then installs Cilium with the
+[Talos chart values](gitops/apps/cilium-talos/values.yaml), checks node readiness
+and DNS, and installs Argo CD as a `ClusterIP` service. The Talos root
+Application uses the [Talos bootstrap overlay](gitops/argo-apps/overlays/talos/root)
+to reconcile the same Cilium values. Set `talos_gitops_target_revision` to a
+published branch, tag, or commit that contains that overlay, or leave it empty
+to inherit `gitops_root_app_target_revision`. Public gateway, storage, OIDC,
+and remote pipeline integration follow in later iterations.
 
 Keep `machine-config/secrets.yaml`, `talosconfig`, and the bootstrap markers in
 the private deployment directory under `terraform/stack/talos/artifacts/`.
@@ -280,7 +288,7 @@ as `--extra-vars @<path>` with `ansible/playbooks/bootstrap-talos.yml`.
 
 ## GitOps Flow
 
-The root Argo CD application points at `gitops/argo-apps` and uses the
+The Kind root Argo CD application points at `gitops/argo-apps` and uses the
 `envsubstappofapp` CMP plugin. It renders the app-of-apps layer with values from
 Terraform, including repo URL, Git revision, domain, chart versions, replica
 counts, and resource settings.
@@ -290,8 +298,8 @@ The main app-of-apps overlay is:
 ```text
 gitops/argo-apps
 `-- overlays/default/root
-    |-- platform-project.yaml
     `-- ../../../base
+        `-- bootstrap (platform project and Cilium)
 ```
 
 The base applications are synced in waves:

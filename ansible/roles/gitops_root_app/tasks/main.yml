@@ -91,3 +91,21 @@
   register: gitops_root_app_info
   changed_when: false
   failed_when: (gitops_root_app_info.resources | default([])) | length == 0
+
+- name: Wait for Argo CD to reconcile the Talos Cilium application
+  kubernetes.core.k8s_info:
+    api_version: argoproj.io/v1alpha1
+    kind: Application
+    name: cilium
+    namespace: "{{ gitops_root_app_namespace }}"
+    kubeconfig: "{{ gitops_root_app_kubeconfig }}"
+  register: gitops_root_app_talos_cilium
+  until:
+    - gitops_root_app_talos_cilium.resources | length == 1
+    - gitops_root_app_talos_cilium.resources[0].spec.source.path == 'gitops/apps/cilium-talos'
+    - gitops_root_app_talos_cilium.resources[0].status.sync.status | default('') == 'Synced'
+    - gitops_root_app_talos_cilium.resources[0].status.health.status | default('') == 'Healthy'
+  retries: 60
+  delay: 10
+  changed_when: false
+  when: talos is defined

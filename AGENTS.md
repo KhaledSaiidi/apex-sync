@@ -1,10 +1,10 @@
 # Working in Apex-Sync
 
-Apex-Sync bootstraps a Kind cluster with Terraform and Ansible, then hands ongoing platform reconciliation to Argo CD.
+Apex-Sync provisions Kind or Talos with Terraform and Ansible, then hands ongoing reconciliation to Argo CD.
 
 ## Where to work
 
-- **Bootstrap and cluster topology.** Start at `scripts/bootstrap.sh` and `terraform/stack/main/`. The `kind` module creates the cluster and kubeconfig. The `argocd` and `bootstrap_ansible` modules render the bootstrap artifacts. Follow `ansible/playbooks/bootstrap.yml` into `ansible/roles/` for tooling, API access, Cilium, Argo CD, credentials, and the root Application.
+- **Bootstrap and cluster topology.** Start at `scripts/bootstrap.sh`. Kind uses `terraform/stack/main/`. Talos uses `terraform/stack/talos/` and `terraform/modules/talos_libvirt/`. Follow `ansible/playbooks/bootstrap.yml` for the shared platform bootstrap and `ansible/playbooks/bootstrap-talos.yml` for Talos machine installation.
 - **Argo CD applications.** The root points to `gitops/argo-apps`, which includes `overlays/default/root` and `base`. Start at the relevant Application under `base/`, then follow its `spec.source.path` into `gitops/apps/` or a nested app-of-apps. Check the actual `argocd.argoproj.io/sync-wave` annotations and keep CRDs, operators, prerequisites, and consumers in dependency order.
 - **Platform inputs.** Use `override-config/gitops.yaml` for shared GitOps inputs and platform chart pins. Use `replication.yaml`, `resources.yaml`, `observability.yaml`, and `testkube-sample.yaml` for their respective settings. Bootstrap inputs for Ansible, Argo CD, and Cilium each have a dedicated YAML file.
 - **Rendering.** `cmp-build/envsubstappofapp.sh` runs Kustomize before substitution for app-of-apps. `cmp-build/envsubst.sh` substitutes only `ARGOCD_ENV_*` variables in a temporary copy before running `kustomize build --enable-helm` for workloads. Check `cmp-build/VERSION` and `.github/workflows/build-cmp-envsubst.yml` when changing the image or plugin scripts.
@@ -12,7 +12,7 @@ Apex-Sync bootstraps a Kind cluster with Terraform and Ansible, then hands ongoi
 ## Trace changes through the handoff
 
 - When adding or renaming a setting, trace it from `override-config/` through the stack inputs and applicable module variables into the consuming template or manifest. For GitOps, check `terraform/modules/argocd/templates/argocd_root_app.tpl`, any intermediate Application plugin `env` lists, and the workload placeholder. Argo CD prefixes plugin environment variables with `ARGOCD_ENV_` at each invocation.
-- Cilium and Argo CD have both bootstrap Helm configuration and steady-state definitions under `gitops/apps/`. Check both paths when changing shared release settings. Edit Terraform templates or their inputs for generated bootstrap artifacts.
+- Cilium and Argo CD have both bootstrap Helm configuration and steady-state definitions under `gitops/apps/`. Talos renders the Ansible Helm values from `gitops/apps/cilium-talos/values.yaml`, which is also consumed by the Talos GitOps overlay. Edit Terraform templates or their inputs for generated bootstrap artifacts.
 - Activate the repository root as `apex-sync` in Serena before symbol lookups. Use focused lookups for shell, Terraform, and YAML and targeted `rg` for template variables, Application paths, and sync waves.
 
 ## Local validation
@@ -34,4 +34,4 @@ For a rendered workload change, run the matching CMP script from the Application
 ## Deployment and credentials
 
 - `scripts/bootstrap.sh` checks the selected backend against state, verifies a saved Terraform plan, and applies that plan noninteractively. `scripts/destroy.sh` destroys the cluster and removes generated files. Get explicit approval before applying, destroying, or changing a live cluster. A push to `main` that changes `override-config/**` triggers the remote bootstrap workflow. Obtain explicit authorization for any push.
-- Use `example.env.bootstrap` for variable names. Keep `.env.bootstrap`, kubeconfigs, Terraform state, and rendered files under `terraform/stack/main/artifacts/` out of commits and shared output. For authorized cluster checks, pass the intended `--kubeconfig` explicitly. The default local path is `kind-kubeconfig.yaml` at the repo root.
+- Use `example.env.bootstrap` for variable names. Keep `.env.bootstrap`, kubeconfigs, Terraform state, and rendered artifacts from both stacks out of commits and shared output. For authorized cluster checks, pass the intended `--kubeconfig` explicitly. Kind defaults to `kind-kubeconfig.yaml` at the repo root. The Talos stack exports `kubeconfig_path`.

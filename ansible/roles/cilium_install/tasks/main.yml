@@ -1,3 +1,16 @@
+- name: Require the shared Helm values file on Talos
+  when: talos is defined
+  block:
+    - name: Inspect the Terraform-rendered Talos values
+      ansible.builtin.stat:
+        path: "{{ cilium_install_values_path }}"
+      register: cilium_install_talos_values
+
+    - name: Confirm the Talos values are available
+      ansible.builtin.assert:
+        that: cilium_install_talos_values.stat.isreg | default(false)
+        fail_msg: The Talos Cilium installation requires the values file rendered by Terraform.
+
 - name: Check existing Cilium Helm release
   ansible.builtin.command:
     cmd: >
@@ -9,11 +22,23 @@
   failed_when: cilium_install_helm_status.rc not in [0, 1]
   tags: [cilium, prereqs, install]
 
+- name: Decide whether Cilium needs a Helm install or retry
+  ansible.builtin.set_fact:
+    cilium_install_release_needed: >-
+      {{ cilium_install_helm_status.rc != 0 or
+         (cilium_install_values_path | length > 0 and 'STATUS: failed' in cilium_install_helm_status.stdout_lines) }}
+  tags: [cilium, prereqs, install]
+
 - name: Pre-reqs
   ansible.builtin.import_tasks: prereqs.yml
-  when: cilium_install_helm_status.rc != 0
+  when: cilium_install_release_needed
   tags: [cilium, prereqs]
 
 - name: Install Cilium
   ansible.builtin.import_tasks: install.yml
+  tags: [cilium, install]
+
+- name: Verify Talos node, CoreDNS, and service network readiness
+  ansible.builtin.import_tasks: talos_readiness.yml
+  when: talos is defined
   tags: [cilium, install]

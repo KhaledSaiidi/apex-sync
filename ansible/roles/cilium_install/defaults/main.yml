@@ -4,6 +4,7 @@ cilium_install_helm_repo_name: cilium
 cilium_install_helm_repo_url: https://helm.cilium.io
 cilium_install_chart_name: cilium/cilium
 cilium_install_namespace: kube-system
+cilium_install_values_path: "{{ (talos | default({})).cilium_values_path | default('') }}"
 cilium_install_chart_version: "{{ (cilium | default({})).cilium_chart_version | default('1.19.2') }}"
 cilium_install_daemonset_name: cilium
 cilium_install_operator_deployment_name: cilium-operator

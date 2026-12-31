@@ -11,10 +11,6 @@
     kubeconfig_local_path: "{{ cluster.kubeconfig.local_path }}"
 
   pre_tasks:
-    - name: End after Talos Kubernetes bring-up while platform integration is pending
-      ansible.builtin.meta: end_play
-      when: talos is defined
-
     - name: Assert required keys exist (from -e @vars)
       ansible.builtin.assert:
         that:
@@ -56,6 +52,18 @@
     - name: Configure remote Kubernetes API access
       ansible.builtin.import_role:
         name: kubernetes_api_proxy
+      when: talos is not defined
+    - name: Verify the Talos kubeconfig before installing the platform
+      ansible.builtin.command:
+        argv:
+          - kubectl
+          - --kubeconfig
+          - "{{ kubeconfig_local_path }}"
+          - --request-timeout=10s
+          - get
+          - --raw=/readyz
+      changed_when: false
+      when: talos is defined
     - name: Install Cilium
       ansible.builtin.import_role:
         name: cilium_install

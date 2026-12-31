@@ -10,7 +10,7 @@
   register: cilium_install_control_plane_node_name
   changed_when: false
   failed_when: cilium_install_control_plane_node_name.rc != 0
-  when: cilium_install_helm_status.rc != 0
+  when: cilium_install_release_needed and cilium_install_values_path | length == 0
 
 - name: Read control-plane InternalIP
   ansible.builtin.command:
@@ -26,7 +26,7 @@
   register: cilium_install_control_plane_internal_ip
   changed_when: false
   failed_when: cilium_install_control_plane_internal_ip.rc != 0
-  when: cilium_install_helm_status.rc != 0
+  when: cilium_install_release_needed and cilium_install_values_path | length == 0
 
 - name: Derive Kubernetes API server host from control-plane InternalIP
   ansible.builtin.set_fact:
@@ -36,7 +36,7 @@
         or
         (cilium_install_control_plane_internal_ip.stdout | default('') | trim)
       }}
-  when: cilium_install_helm_status.rc != 0
+  when: cilium_install_release_needed and cilium_install_values_path | length == 0
 
 - name: Assert Kubernetes API server host is available for Cilium
   ansible.builtin.assert:
@@ -45,16 +45,19 @@
     fail_msg: >-
       Unable to determine the Kubernetes API server host for Cilium.
       Set cilium_install_k8s_service_host explicitly or ensure the cluster has a *-control-plane node with an InternalIP.
-  when: cilium_install_helm_status.rc != 0
+  when: cilium_install_release_needed and cilium_install_values_path | length == 0
 
-- name: Install Cilium via Helm when missing
+- name: Install Cilium via Helm
   ansible.builtin.command:
     cmd: >
       helm upgrade --install {{ cilium_install_release_name }} {{ cilium_install_chart_name }}
       --namespace {{ cilium_install_namespace }}
       --create-namespace
       --version {{ cilium_install_chart_version }}
-      --kubeconfig {{ cilium_install_kubeconfig }}
+      --kubeconfig {{ cilium_install_kubeconfig | quote }}
+      {% if cilium_install_values_path | length > 0 %}
+      --values {{ cilium_install_values_path | quote }}
+      {% else %}
       --set image.pullPolicy={{ cilium_install_image_pull_policy }}
       --set ipam.mode={{ cilium_install_ipam_mode }}
       --set k8sServiceHost={{ cilium_install_effective_k8s_service_host }}
@@ -65,6 +68,7 @@
       --set hubble.enabled={{ cilium_install_hubble_enabled }}
       --set hubble.relay.enabled={{ cilium_install_hubble_relay_enabled }}
       --set hubble.ui.enabled={{ cilium_install_hubble_ui_enabled }}
+      {% endif %}
       --wait
       --timeout {{ cilium_install_wait_timeout }}s
   register: cilium_install_helm_apply
@@ -77,7 +81,7 @@
   retries: 3
   delay: 10
   until: cilium_install_helm_apply is succeeded
-  when: cilium_install_helm_status.rc != 0
+  when: cilium_install_release_needed
   notify: Wait for Cilium readiness
 
 - name: Flush Cilium readiness handlers
@@ -103,5 +107,5 @@
     label: "{{ item.name }}"
   changed_when: false
   when:
-    - cilium_install_helm_status.rc == 0
+    - not cilium_install_release_needed
     - item.enabled | bool

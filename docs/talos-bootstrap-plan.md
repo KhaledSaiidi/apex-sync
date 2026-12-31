@@ -56,7 +56,7 @@ The source links below assume `apex-sync` and `OpenStack-Talos-Control` are sibl
 
 **Done when** the Talos nodes and CoreDNS are ready, pod-to-service traffic works, Argo CD starts, and the root Application can reconcile Cilium without changing its effective networking settings. Render and check the Kind and Talos profiles separately. Repeat the Kind bootstrap smoke test.
 
-[Apex-Sync Cilium install](../ansible/roles/cilium_install/tasks/install.yml) · [Root Application template](../terraform/modules/argocd/templates/argocd_root_app.tpl) · [Cilium Application](../gitops/argo-apps/base/cilium.yaml) · [Steady-state Cilium values](../gitops/apps/cilium/values.yaml) · [Cilium on Talos](https://docs.cilium.io/en/stable/installation/k8s-install-talos-linux/)
+[Apex-Sync Cilium install](../ansible/roles/cilium_install/tasks/install.yml) · [Root Application template](../terraform/modules/argocd/templates/argocd_root_app.tpl) · [Cilium Application](../gitops/argo-apps/base/bootstrap/cilium.yaml) · [Kind Cilium values](../gitops/apps/cilium/values.yaml) · [Talos Cilium values](../gitops/apps/cilium-talos/values.yaml) · [Cilium on Talos](https://docs.cilium.io/en/stable/installation/k8s-install-talos-linux/)
 
 ## Iteration 5 — Adapt gateway, storage, and OIDC for Talos
 

@@ -1,0 +1,84 @@
+---
+- name: Wait for Talos nodes to become Ready
+  ansible.builtin.command:
+    argv:
+      - kubectl
+      - --kubeconfig
+      - "{{ cilium_install_kubeconfig }}"
+      - wait
+      - --for=condition=Ready
+      - node
+      - --all
+      - "--timeout={{ cilium_install_wait_timeout }}s"
+  changed_when: false
+
+- name: Wait for CoreDNS on Talos
+  ansible.builtin.command:
+    argv:
+      - kubectl
+      - --kubeconfig
+      - "{{ cilium_install_kubeconfig }}"
+      - --namespace
+      - kube-system
+      - rollout
+      - status
+      - deployment/coredns
+      - "--timeout={{ cilium_install_wait_timeout }}s"
+  changed_when: false
+
+- name: Start a bounded DNS probe from the Talos pod network
+  ansible.builtin.command:
+    argv:
+      - kubectl
+      - --kubeconfig
+      - "{{ cilium_install_kubeconfig }}"
+      - create
+      - -f
+      - '-'
+      - -o
+      - json
+    stdin: |
+      apiVersion: batch/v1
+      kind: Job
+      metadata:
+        generateName: apex-sync-talos-dns-
+        namespace: kube-system
+      spec:
+        activeDeadlineSeconds: 120
+        backoffLimit: 0
+        ttlSecondsAfterFinished: 600
+        template:
+          spec:
+            automountServiceAccountToken: false
+            restartPolicy: Never
+            securityContext:
+              runAsNonRoot: true
+              runAsUser: 65534
+              seccompProfile:
+                type: RuntimeDefault
+            containers:
+              - name: dns
+                image: docker.io/library/busybox:1.36.1
+                command: [sh, -ec]
+                args:
+                  - nslookup -type=A kubernetes.default.svc.cluster.local. && nslookup -type=A github.com.
+                securityContext:
+                  allowPrivilegeEscalation: false
+                  capabilities:
+                    drop: [ALL]
+  register: cilium_install_dns_job
+  changed_when: true
+
+- name: Confirm CoreDNS resolves cluster services and forwards upstream queries
+  ansible.builtin.command:
+    argv:
+      - kubectl
+      - --kubeconfig
+      - "{{ cilium_install_kubeconfig }}"
+      - --namespace
+      - kube-system
+      - wait
+      - --for=condition=Complete
+      - "job/{{ (cilium_install_dns_job.stdout | from_json).metadata.name }}"
+      - --timeout=150s
+  changed_when: false
