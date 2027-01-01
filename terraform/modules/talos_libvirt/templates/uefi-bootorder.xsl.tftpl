@@ -17,6 +17,14 @@
     </xsl:copy>
   </xsl:template>
 
+  <!-- Give the first data disk its own stable identity, independent of device order. -->
+  <xsl:template match="/domain/devices/disk[@device='disk' and target/@dev='vdb']">
+    <xsl:copy>
+      <xsl:apply-templates select="@*|node()[not(self::boot or self::serial)]"/>
+      <serial>${data_disk_serial}</serial>
+    </xsl:copy>
+  </xsl:template>
+
   <xsl:template match="/domain/devices/interface[1]">
     <xsl:copy>
       <xsl:apply-templates select="@*|node()[not(self::boot or self::model)]"/>

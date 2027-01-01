@@ -18,7 +18,7 @@ The repo is organized around a short bootstrap phase and a longer GitOps phase:
    Helm chart versions during sync.
 
 The local Kubernetes cluster is part of the active Terraform bootstrap. The
-Kind module creates one control-plane node and three worker nodes, disables the
+Kind module creates three control-plane nodes and three workers by default, disables the
 default CNI and kube-proxy, and writes the kubeconfig to the configured
 `kubeconfig_path`. Cilium is then installed as both the CNI and kube-proxy
 replacement. Do not run the old manual `kind create cluster` command before
@@ -157,7 +157,21 @@ by the S3 Terraform backend.
 
 The main values to review before bootstrapping are:
 
-- `cluster_type` defaults to `kind`. Select `talos` for local platform bootstrap on libvirt.
+- `override-config/ansible.yaml` selects Talos by default. To use Kind, comment
+  out `cluster_type: talos` and uncomment the adjacent `cluster_type: kind` line.
+  A missing selector falls back to Kind.
+- Both backends default to three control-plane nodes and three workers. Set
+  `kind_control_plane_count` and `kind_worker_count` in `override-config/ansible.yaml`,
+  or `talos_control_plane_count` and `talos_worker_count` in `override-config/talos.yaml`.
+  Use positive whole numbers. A one-control-plane, one-worker profile is available
+  for smaller labs. Choose an odd control-plane count for etcd quorum.
+- Choose the counts before provisioning. Bootstrap refuses plans that replace
+  an existing Kind cluster or delete Talos disks. For a Kind topology change,
+  back up the data and use an explicitly authorized teardown and rebuild.
+- Kind discovers the control planes for HAProxy API access and uses all nodes
+  for the public gateway. Cilium uses the Kind load balancer for multiple
+  control planes and the single control plane otherwise. Set
+  `cilium_k8s_service_host` in `override-config/cilium.yaml` to override this.
 - `cluster_name` (optional; defaults to `apex-sync`)
 - `kubeconfig_path`
 - `kubernetes_node_image` (Kind node image; pin this to select the Kubernetes version)
@@ -256,7 +270,7 @@ Ansible then:
 
 ### Local Talos bring-up
 
-Set `cluster_type: talos` in `override-config/ansible.yaml`, review
+With `cluster_type: talos` selected in `override-config/ansible.yaml`, review
 [`override-config/talos.yaml`](override-config/talos.yaml), and run the normal
 `scripts/bootstrap.sh` entry point on an isolated libvirt host with a separate
 Terraform workspace. The entry point uses `terraform/stack/talos` for Talos and
@@ -273,10 +287,11 @@ Use an AMD64 host with `/dev/kvm`, system libvirt, `virsh`, OVMF, iPXE,
 account needs access to `qemu:///system` and noninteractive sudo for HAProxy
 and PXE staging. Create the storage base directory first. The preflight
 checks the configured VM totals against host CPU, RAM and available disk,
-including optional data disks. It verifies the deployment's private
+including dedicated data disks. It verifies the deployment's private
 `talosctl` against the pinned version and digest, downloading it on first use.
-The default two VMs request six vCPUs, 16 GiB of RAM plus host overhead,
-and 100 GiB of virtual disks.
+The default six VMs request 18 vCPUs, 48 GiB of RAM plus host overhead,
+and 840 GiB of virtual disks. For a smaller lab, set both counts to one
+for six vCPUs, 16 GiB of RAM plus host overhead and 280 GiB of virtual disks.
 
 The Talos play installs the control plane and workers, bootstraps etcd, and
 verifies the admin kubeconfig through the private HAProxy listener on libvirt's
@@ -299,12 +314,23 @@ The public API listener on TCP/6443 uses all control-plane VMs. The private
 listener on the bridge stays on TCP/7443.
 
 MetalLB uses the reserved libvirt range, by default
-`10.10.45.200–10.10.45.230`. OpenEBS LocalPV stores data under
-`/var/lib/openebs/apex-sync` on each VM's persistent root disk. Size the disks
-for the workloads and keep the disks with their nodes. Optional data disks
-are separate from this path.
+`10.10.45.200–10.10.45.230`. Each Talos VM gets a 30 GiB root disk and a
+110 GiB data disk by default. The six-VM profile gives OpenEBS 660 GiB of
+raw data disk capacity. LocalPV volumes use space on their individual nodes.
+Set the control-plane and worker
+`*_root_disk_gib`, `*_data_disk_gib` and `*_data_disk_count` in
+[override-config/talos.yaml](override-config/talos.yaml). Both groups require
+at least one data disk. Talos selects the first by serial number, creates the
+`u-openebs` volume and mounts it at `/var/mnt/openebs`. Additional disks remain
+available for other uses. Bootstrap checks the mount before installing the
+platform, and the OpenEBS setup checks that it is a separate filesystem.
 
-The two-VM lab uses one replica each for Garage, PostgreSQL, PgBouncer and
+These defaults are for a local lab. Size the disks for the workloads.
+LocalPV data stays with its VM. Bootstrap refuses plans that delete or replace
+Talos disks. For an existing cluster using root-disk PVCs, back up the data
+and migrate it explicitly before changing the storage layout.
+
+The optional two-VM lab uses one replica each for Garage, PostgreSQL, PgBouncer and
 Keycloak. Garage stores one copy of each object, and MySQL and ProxySQL
 replicas can share nodes. Use at least three VMs for the standard replication
 settings.
@@ -544,13 +570,13 @@ channel.
 ## Kubernetes OIDC Activation
 
 On Kind, after Argo CD has deployed Keycloak and its public HTTPS route, the
-`kubernetes-api-oidc` Argo CD application runs a short-lived sync hook on the
-Kind control-plane node. The hook verifies Keycloak OIDC discovery from the
+`kubernetes-api-oidc` Argo CD application runs a DaemonSet sync hook on every
+Kind control-plane node. Each pod verifies Keycloak OIDC discovery from its
 node network, then atomically adds the Kubernetes API server OIDC arguments.
 This preserves the required bootstrap order without a post-Argo Ansible phase.
 The hook has no Kubernetes API credentials; its privileged host-path mount is
 limited to the kubeadm static-pod manifest directory, and its script only
-modifies the kube-apiserver manifest. The Job is removed after success.
+modifies the kube-apiserver manifest. Argo CD removes the hook after all pods are ready.
 
 Both backends use the same Keycloak group bindings for cluster-wide RBAC:
 `KubernetesReadOnly` uses the built-in `view` role (which excludes Secrets),

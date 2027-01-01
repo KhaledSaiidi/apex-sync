@@ -7,6 +7,8 @@ locals {
   observability_env                   = { for key, value in local.custom_config : key => tostring(value) if startswith(key, "observability_") }
   testkube_sample_env                 = { for key, value in local.custom_config : key => tostring(value) if startswith(key, "testkube_sample_") }
   kubeconfig_path                     = startswith(pathexpand(var.kubeconfig_path), "/") ? pathexpand(var.kubeconfig_path) : abspath("${path.root}/${pathexpand(var.kubeconfig_path)}")
+  kind_api_host                       = var.kind_control_plane_count > 1 ? "${var.cluster_name}-external-load-balancer" : "${var.cluster_name}-control-plane"
+  cilium_k8s_service_host             = coalesce(var.cilium_k8s_service_host, local.kind_api_host)
   kubernetes_api_dns_name             = "${var.kubernetes_api_subdomain}.${var.base_domain}"
   kubernetes_api_kubeconfig_path      = "${dirname(local.kubeconfig_path)}/kind-api-kubeconfig.yaml"
   kubernetes_api_oidc_kubeconfig_path = "${local.artifacts_dir}/kubectl-oidc-kubeconfig.yaml"
@@ -31,6 +33,8 @@ module "kind" {
   kubeconfig_path         = local.kubeconfig_path
   kubernetes_api_dns_name = local.kubernetes_api_dns_name
   node_image              = var.kubernetes_node_image
+  control_plane_count     = var.kind_control_plane_count
+  worker_count            = var.kind_worker_count
 }
 
 moved {
@@ -51,7 +55,7 @@ module "argocd" {
   cilium_chart_version                             = var.cilium_chart_version
   cilium_image_pull_policy                         = var.cilium_image_pull_policy
   cilium_ipam_mode                                 = var.cilium_ipam_mode
-  cilium_k8s_service_host                          = var.cilium_k8s_service_host
+  cilium_k8s_service_host                          = local.cilium_k8s_service_host
   cilium_k8s_service_port                          = var.cilium_k8s_service_port
   cilium_kube_proxy_replacement                    = var.cilium_kube_proxy_replacement
   cilium_socket_lb_host_namespace_only             = var.cilium_socket_lb_host_namespace_only
@@ -196,7 +200,7 @@ module "bootstrap_ansible" {
   cilium_chart_version                 = var.cilium_chart_version
   cilium_image_pull_policy             = var.cilium_image_pull_policy
   cilium_ipam_mode                     = var.cilium_ipam_mode
-  cilium_k8s_service_host              = var.cilium_k8s_service_host
+  cilium_k8s_service_host              = local.cilium_k8s_service_host
   cilium_k8s_service_port              = var.cilium_k8s_service_port
   cilium_kube_proxy_replacement        = var.cilium_kube_proxy_replacement
   cilium_socket_lb_host_namespace_only = var.cilium_socket_lb_host_namespace_only

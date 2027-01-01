@@ -9,7 +9,7 @@
       - kubernetes_api_proxy_oidc_kubeconfig | length > 0
       - kubernetes_api_proxy_oidc_issuer_url | length > 0
 
-- name: Discover the Kind control plane
+- name: Discover Kind nodes
   ansible.builtin.import_tasks: kind.yml
   when: talos is not defined
 
@@ -19,7 +19,6 @@
 
 - name: Configure the selected gateway backends
   ansible.builtin.import_tasks: gateway.yml
-  when: kubernetes_api_proxy_gateway_nodes is defined
 
 - name: Add Kubernetes API TCP passthrough to HAProxy
   become: true
@@ -40,14 +39,12 @@
       {% for node in kubernetes_api_proxy_backends %}
         server {{ node.name }} {{ node.ip }}:6443 check
       {% endfor %}
-  register: kubernetes_api_proxy_haproxy_config_result
 
 - name: Reload HAProxy with Kubernetes API TCP passthrough
   become: true
   ansible.builtin.service:
     name: haproxy
     state: reloaded
-  when: kubernetes_api_proxy_haproxy_config_result.changed or kubernetes_api_proxy_gateway_nodes is defined
 
 - name: Read the local bootstrap kubeconfig
   ansible.builtin.command:

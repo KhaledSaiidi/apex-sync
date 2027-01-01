@@ -40,6 +40,16 @@ variable "kubernetes_node_image" {
   type = string
 }
 
+variable "kind_control_plane_count" {
+  type    = number
+  default = 3
+}
+
+variable "kind_worker_count" {
+  type    = number
+  default = 3
+}
+
 variable "cluster_name" {
   type    = string
   default = "apex-sync"

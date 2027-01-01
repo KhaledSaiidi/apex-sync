@@ -19,9 +19,14 @@ The source links below assume `apex-sync` and `OpenStack-Talos-Control` are sibl
 
 ## Iteration 1 — Add the selector and preserve Kind state
 
-1. Add the flat YAML input `cluster_type: kind` to `override-config/ansible.yaml`. Add a Terraform string variable with default `kind` and validation for `kind` and `talos`. Keep the setting in the current config-loading path so existing `.env.bootstrap` files and YAML continue to work.
-2. Make `module.kind` conditional and add an explicit Terraform `moved` block from `module.kind` to `module.kind[0]`. Keep the existing provider pin, Kind topology, node image, kubeconfig filenames, API certificate SANs, and shared bootstrap dependencies. Keep `talos` unavailable for deployment until the VM module and Talos play are wired together in iteration 3.
+1. Add the flat YAML input `cluster_type` to `override-config/ansible.yaml`. The checked-in configuration selects Talos and includes Kind as a commented alternative. Add a Terraform string variable with default `kind` and validation for `kind` and `talos`. Keep the setting in the current config-loading path so existing `.env.bootstrap` files and YAML continue to work.
+2. Make `module.kind` conditional and add an explicit Terraform `moved` block from `module.kind` to `module.kind[0]`. Keep the existing provider pin, node image, kubeconfig filenames, API certificate SANs, and shared bootstrap dependencies. Keep `talos` unavailable for deployment until the VM module and Talos play are wired together in iteration 3.
 3. Add a backend-change check to the normal bootstrap entry point. Inspect the existing state for a cluster from the other backend and fail before apply. Use the historical Kind state address as well as the new one to identify an existing Kind deployment. Check and apply the same saved plan under the existing operation lock. Store the plan in a private temp location and keep its JSON out of logs. Keep explicit destroy as its own operation.
+
+The default topology is three control planes and three workers for both backends.
+Set Kind counts in `override-config/ansible.yaml` and Talos counts in
+`override-config/talos.yaml`. Bootstrap must reject a plan that replaces an
+existing Kind cluster when its topology changes.
 
 **Done when** a missing selector and explicit `kind` produce the same cluster plan, bad values fail clearly, and a plan against representative existing Kind state reports the address move with zero cluster creates, replacements, or deletes. Test that selecting Talos against that state exits before apply. Use isolated state and a test cluster for these checks.
 
@@ -71,13 +76,13 @@ The source links below assume `apex-sync` and `OpenStack-Talos-Control` are sibl
 ## Iteration 6 — Finish local and remote operations and rollout
 
 1. Use the same backend selection and kubeconfig path in bootstrap, destroy, and remote verification. Run Docker checks for Kind. For Talos, check KVM/libvirt access, OVMF availability, PXE directory permissions, host capacity, and pinned `talosctl`. Use the existing Apex-Sync wrappers as entry points and borrow the source's preflight and output-summary patterns.
-2. Use the configured backend for automatic bootstrap and allow manual selection. Keep Kind as the default. Both backends use the configured domain, wildcard DNS, gateway and hosted zone. Validate the lab in an isolated environment. Verify the OIDC artifact is published only from a successful run and that logs and artifacts exclude Talos secrets and admin kubeconfigs. Ensure an authorized Talos destroy removes only that deployment's managed VMs, disks, network, and per-deployment PXE files.
+2. Use the configured backend for automatic bootstrap and allow manual selection. Select Talos in the checked-in configuration and retain Kind as the fallback for a missing selector. Both backends use the configured domain, wildcard DNS, gateway and hosted zone. Validate the lab in an isolated environment. Verify the OIDC artifact is published only from a successful run and that logs and artifacts exclude Talos secrets and admin kubeconfigs. Ensure an authorized Talos destroy removes only that deployment's managed VMs, disks, network, and per-deployment PXE files.
 3. Complete the regression matrix and document backend selection, host prerequisites, recovery artifacts, and the supported migration path. Require an explicit migration with backup, authorized teardown and restore before switching an occupied deployment.
 
 | Check | Pass condition |
 | --- | --- |
 | Existing Kind | Missing selector still works. Upgrade plan preserves the cluster. Local and remote smoke tests pass. |
-| Fresh Talos | Blank disks PXE-boot, install, and reboot from disk. Test one control plane plus one worker, then the three-control-plane profile. |
+| Fresh Talos | Blank disks PXE-boot, install, and reboot from disk. Test the one-control-plane, one-worker override, then the default three control planes and three workers. |
 | Talos retry | Interrupt during a node install and after etcd bootstrap. Reapply with the same cluster identity and disks. Confirm an unavailable or untrusted node fails safely. |
 | Platform | Verify networking and DNS, Argo CD sync, gateway routes, PVCs, and remote OIDC. Check external API failover on the three-control-plane profile. |
 | Lifecycle | Refuse an in-place backend flip. Verify destroy against isolated state with a neighboring libvirt deployment present. |

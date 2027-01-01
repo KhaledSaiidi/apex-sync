@@ -27,6 +27,11 @@ resource "terraform_data" "artifacts" {
       condition     = local.custom_config.talos_worker_count > 0
       error_message = "Talos platform bootstrap needs at least one worker for Argo CD workloads."
     }
+
+    precondition {
+      condition     = local.custom_config.talos_control_plane_data_disk_count >= 1 && local.custom_config.talos_worker_data_disk_count >= 1
+      error_message = "Talos OpenEBS requires at least one dedicated data disk per control-plane and worker VM."
+    }
   }
 
   provisioner "local-exec" {

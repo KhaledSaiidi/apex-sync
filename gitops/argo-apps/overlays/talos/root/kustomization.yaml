@@ -28,7 +28,7 @@ patches:
         value: openebs_base_path
       - op: replace
         path: /spec/source/plugin/env/0/value
-        value: /var/lib/openebs/apex-sync
+        value: /var/mnt/openebs
   - target:
       kind: Application
       name: "openebs|metallb"

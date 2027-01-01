@@ -10,6 +10,11 @@ locals {
         serial      = node.root_disk_serial
         device_path = "/dev/disk/by-id/virtio-${node.root_disk_serial}"
       }
+      data_disk = var.node_groups[node.group].data_disk_count > 0 ? {
+        volume_id   = libvirt_volume.data["${name}-data-1"].id
+        serial      = node.data_disk_serial
+        device_path = "/dev/disk/by-id/virtio-${node.data_disk_serial}"
+      } : null
     }
   }
 }

@@ -33,6 +33,7 @@ locals {
       for node in nodes : node.name => merge(node, {
         group            = group
         root_disk_serial = "apex-${substr(sha256(node.name), 0, 15)}"
+        data_disk_serial = "apex-${substr(sha256("${node.name}-data-1"), 0, 15)}"
       })
     }
   ]...)

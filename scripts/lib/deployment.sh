@@ -210,10 +210,11 @@ plan_operation() {
              .address == "null_resource.artifacts_dir"
            end)
         else
-          .type != "kind_cluster" or .change.actions != ["delete"]
+          (.type != "kind_cluster" or (.change.actions | index("delete") | not)) and
+          (.type != "libvirt_volume" or (.change.actions | index("delete") | not))
         end)
     ' >/dev/null; then
-    fail "The saved $operation plan does not match the selected deployment."
+    fail "The saved $operation plan is unsafe for this deployment. Bootstrap cannot delete or replace a Kind cluster or Talos disks."
   fi
 }
 

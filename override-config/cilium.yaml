@@ -2,7 +2,7 @@
 cilium_chart_version: "1.20.4"
 cilium_image_pull_policy: "IfNotPresent"
 cilium_ipam_mode: "kubernetes"
-cilium_k8s_service_host: "apex-sync-control-plane"
+cilium_k8s_service_host: "" # Auto-select the Kind API endpoint unless explicitly overridden.
 cilium_k8s_service_port: "6443"
 cilium_kube_proxy_replacement: "true"
 cilium_socket_lb_host_namespace_only: "true"

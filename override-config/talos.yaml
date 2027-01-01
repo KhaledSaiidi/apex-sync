@@ -18,16 +18,17 @@ talos_dhcp_last_host: 199
 talos_load_balancer_first_host: 200
 talos_load_balancer_last_host: 230
 
-talos_control_plane_count: 1
+# Per VM. OpenEBS uses the first data disk, with at least one required per node.
+talos_control_plane_count: 3
 talos_control_plane_vcpus: 2
 talos_control_plane_memory_mib: 8192
-talos_control_plane_root_disk_gib: 40
-talos_control_plane_data_disk_count: 0
-talos_control_plane_data_disk_gib: 64
+talos_control_plane_root_disk_gib: 30
+talos_control_plane_data_disk_count: 1
+talos_control_plane_data_disk_gib: 110
 
-talos_worker_count: 1
+talos_worker_count: 3
 talos_worker_vcpus: 4
 talos_worker_memory_mib: 8192
-talos_worker_root_disk_gib: 60
-talos_worker_data_disk_count: 0
-talos_worker_data_disk_gib: 64
+talos_worker_root_disk_gib: 30
+talos_worker_data_disk_count: 1
+talos_worker_data_disk_gib: 110

@@ -134,15 +134,16 @@ class TalosBootstrap:
         if identity.get("uuid", "").lower() != node["domain_id"].lower():
             raise BootstrapError(f'{node["name"]} does not report the libvirt VM UUID in its handoff.')
 
-    def root_disk(self, node, insecure=False):
+    def disk(self, node, role, insecure=False):
+        serial = node[role]["serial"]
         matching = [
             entry for entry in self.resources(node, "Disks.block.talos.dev", insecure=insecure)
-            if entry["spec"].get("serial") == node["root_disk"]["serial"]
+            if entry["spec"].get("serial") == serial
         ]
         if not matching:
-            raise ProbeUnavailable(f'{node["name"]} has not reported its expected root disk serial.')
+            raise ProbeUnavailable(f'{node["name"]} has not reported its expected {role} serial.')
         if len(matching) != 1 or matching[0]["spec"].get("readonly"):
-            raise BootstrapError(f'{node["name"]} does not have one writable disk with its expected root serial.')
+            raise BootstrapError(f'{node["name"]} does not have one writable {role} with its expected serial.')
         return matching[0]
 
     def fresh(self, node):
@@ -153,17 +154,18 @@ class TalosBootstrap:
         discovery = self.spec(node, "DiscoveredVolumesStatuses.block.talos.dev", "discovered-volumes-status", True)
         if not discovery.get("ready"):
             return False
-        disk = self.root_disk(node, insecure=True)
-        disk_id = disk["metadata"]["id"]
-        device_path = disk["spec"]["dev_path"]
         volumes = [entry["spec"] for entry in self.resources(node, "DiscoveredVolumes.block.talos.dev", insecure=True)]
-        disk_volume = next((volume for volume in volumes if volume.get("dev_path") == device_path), None)
-        if not disk_volume or disk_volume.get("type") != "disk":
-            return False
-        if any(disk_volume.get(key) for key in ("name", "uuid", "label", "partition_uuid")) or any(
-            volume.get("parent") == disk_id or volume.get("parent_dev_path") == device_path for volume in volumes
-        ):
-            raise BootstrapError(f'{node["name"]} is in maintenance mode with data on its root disk. Recover it before retrying.')
+        for role in ("root_disk", "data_disk"):
+            disk = self.disk(node, role, insecure=True)
+            disk_id = disk["metadata"]["id"]
+            device_path = disk["spec"]["dev_path"]
+            disk_volume = next((volume for volume in volumes if volume.get("dev_path") == device_path), None)
+            if not disk_volume or disk_volume.get("type") != "disk":
+                return False
+            if any(disk_volume.get(key) for key in ("name", "uuid", "label", "partition_uuid")) or any(
+                volume.get("parent") == disk_id or volume.get("parent_dev_path") == device_path for volume in volumes
+            ):
+                raise BootstrapError(f'{node["name"]} has existing data on its {role}. Recover it before retrying.')
         return True
 
     def config_path(self, node):
@@ -212,12 +214,23 @@ class TalosBootstrap:
                 self.changed |= publish_private(self.config_path(node), staged.read_bytes())
 
     def config_patch(self, node):
+        root_serial = node["root_disk"]["serial"]
+        data_serial = node["data_disk"]["serial"]
+        if not data_serial or data_serial == root_serial:
+            raise BootstrapError(f'{node["name"]} needs a distinct OpenEBS data disk.')
         patch = [
             {"kind": "HostnameConfig", "hostname": node["name"], "auto": "off"},
             {"kind": "KubePrismConfig", "port": 7445},
             {
                 "kind": "UnattendedInstallConfig", "reboot": True,
-                "provisioning": {"wipe": False, "diskSelector": {"match": f'disk.serial == {json.dumps(node["root_disk"]["serial"])}'}},
+                "provisioning": {"wipe": False, "diskSelector": {"match": f'disk.serial == {json.dumps(root_serial)}'}},
+            },
+            {
+                "kind": "UserVolumeConfig", "name": "openebs",
+                "provisioning": {
+                    "diskSelector": {"match": f'disk.serial == {json.dumps(data_serial)}'},
+                    "minSize": "1GiB",
+                },
             },
         ]
         if node in self.control_plane:
@@ -230,7 +243,7 @@ class TalosBootstrap:
         status = self.spec(node, "MachineStatuses.runtime.talos.dev", "machine")
         if status["stage"] != "running":
             return False
-        disk = self.root_disk(node)
+        disk = self.disk(node, "root_disk")
         system_disk = self.spec(node, "SystemDisks.block.talos.dev", "system-disk")
         if system_disk.get("diskID") != disk["metadata"]["id"]:
             raise BootstrapError(f'{node["name"]} is using a different system disk than the intended root disk.')
@@ -400,6 +413,20 @@ class TalosBootstrap:
             self.ensure_installed(node)
         for node in self.nodes:
             wait_for(f'{node["name"]} to register with Kubernetes', lambda: self.registered(node))
+            wait_for(f'{node["name"]} to mount the OpenEBS data disk', lambda: self.openebs_ready(node))
+
+    def openebs_ready(self, node):
+        disk = self.disk(node, "data_disk")
+        volume = self.spec(node, "VolumeStatuses.block.talos.dev", "u-openebs")
+        if volume["phase"] == "failed":
+            raise BootstrapError(f'{node["name"]} failed to provision its OpenEBS volume.')
+        if volume["phase"] != "ready":
+            return False
+        if volume.get("parentID") != disk["metadata"]["id"]:
+            raise BootstrapError(f'{node["name"]} has an OpenEBS volume on the wrong disk.')
+        # A formatted partition can be ready before the mount is available.
+        self.talos(["df", "u-openebs"], f'checking the OpenEBS mount on {node["name"]}', node)
+        return True
 
     def registered(self, node):
         result = json.loads(self.kubectl(self.kubeconfig, "get", "node", node["name"], "-o", "json"))

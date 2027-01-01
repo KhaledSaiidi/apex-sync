@@ -1,5 +1,8 @@
 ## Bootstrap inputs used by Ansible before Argo CD takes over.
-cluster_type: kind # Choose kind or talos for the deployment.
+cluster_type: talos
+# cluster_type: kind
+kind_control_plane_count: 3
+kind_worker_count: 3
 kubeconfig_path: "../../../kind-kubeconfig.yaml" # Kind kubeconfig path relative to terraform/stack/main.
 kubernetes_node_image: "kindest/node:v1.36.4@sha256:099e049362a1526b2db71494e1947aae99bd16290d7c895f2b7ea312e3cbfaed" # Kubernetes v1.36.4, pinned to the official Kind image digest.
 gitops_root_app_repo_url: "https://github.com/KhaledSaiidi/apex-sync.git"

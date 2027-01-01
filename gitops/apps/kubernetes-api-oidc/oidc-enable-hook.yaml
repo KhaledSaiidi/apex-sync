@@ -1,5 +1,5 @@
 apiVersion: batch/v1
-kind: Job
+kind: DaemonSet
 metadata:
   name: kubernetes-api-oidc-enable
   annotations:
@@ -10,9 +10,9 @@ metadata:
     app.kubernetes.io/name: kubernetes-api-oidc-enable
     app.kubernetes.io/part-of: kubernetes-api-oidc
 spec:
-  backoffLimit: 0
-  activeDeadlineSeconds: 1800
-  ttlSecondsAfterFinished: 300
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: kubernetes-api-oidc-enable
   template:
     metadata:
       annotations:
@@ -22,7 +22,6 @@ spec:
       labels:
         app.kubernetes.io/name: kubernetes-api-oidc-enable
     spec:
-      restartPolicy: Never
       automountServiceAccountToken: false
       hostPID: true
       nodeSelector:
@@ -40,7 +39,14 @@ spec:
             - -ec
             - |
               apk add --no-cache curl jq util-linux
-              exec /scripts/configure-oidc.sh
+              /scripts/configure-oidc.sh
+              touch /tmp/oidc-ready
+              # Argo CD removes the hook after all control planes report ready.
+              exec sleep 86400
+          readinessProbe:
+            exec:
+              command: [test, -f, /tmp/oidc-ready]
+            periodSeconds: 5
           env:
             - name: OIDC_ISSUER_URL
               value: "https://keycloak.${ARGOCD_ENV_base_domain}/realms/oidc"

@@ -126,6 +126,7 @@ resource "libvirt_domain" "node" {
   xml {
     xslt = templatefile("${path.module}/templates/uefi-bootorder.xsl.tftpl", {
       root_disk_serial = each.value.root_disk_serial
+      data_disk_serial = each.value.data_disk_serial
     })
   }
 
