@@ -1,6 +1,16 @@
 name: Bootstrap Apex-Sync
 
 on:
+  workflow_dispatch:
+    inputs:
+      target:
+        description: Deployment target
+        type: choice
+        required: true
+        default: kind
+        options:
+          - kind
+          - talos
   push:
     branches:
       - main
@@ -18,22 +28,24 @@ concurrency:
 
 env:
   SSH_USER: apex-sync
-  REMOTE_REPO: /home/apex-sync/apex-sync
+  TARGET: ${{ inputs.target || 'kind' }}
+  REMOTE_REPO: ${{ inputs.target == 'talos' && '/home/apex-sync/apex-sync-talos' || '/home/apex-sync/apex-sync' }}
   REPOSITORY_URL: https://github.com/KhaledSaiidi/apex-sync.git
 
 jobs:
   bootstrap:
     name: Bootstrap on Apex-Sync server
-    # Temporarily disabled: retain the workflow definition without allowing
-    # automatic or manual bootstrap execution.
-    if: ${{ false }}
+    # Both targets stay paused until the repository variable is explicitly enabled.
+    if: ${{ vars.APEX_SYNC_BOOTSTRAP_ENABLED == 'true' }}
     runs-on: ubuntu-latest
-    timeout-minutes: 120
-    environment: apex-sync
+    timeout-minutes: 180
+    environment: ${{ inputs.target == 'talos' && 'apex-sync-talos' || 'apex-sync' }}
 
     steps:
       - name: Checkout triggering commit
         uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - name: Install and verify orchestration tools
         shell: bash
@@ -58,10 +70,26 @@ jobs:
       - name: Read and validate Apex-Sync server target
         id: target
         shell: bash
+        env:
+          TALOS_SERVER: ${{ vars.APEX_SYNC_TALOS_SERVER }}
+          TALOS_BASE_DOMAIN: ${{ vars.APEX_SYNC_TALOS_BASE_DOMAIN }}
+          TALOS_STATE_BUCKET: ${{ vars.APEX_SYNC_TALOS_STATE_BUCKET }}
         run: |
           set -euo pipefail
 
-          server="$("$RUNNER_TEMP/bin/yq" -er '.public_gateway_dns_target' override-config/gitops.yaml)"
+          kind_server="$("$RUNNER_TEMP/bin/yq" -er '.public_gateway_dns_target' override-config/gitops.yaml)"
+          case "$TARGET" in
+            kind) server="$kind_server" ;;
+            talos)
+              server="${TALOS_SERVER:?Missing Talos server}"
+              : "${TALOS_BASE_DOMAIN:?Missing Talos domain}" "${TALOS_STATE_BUCKET:?Missing Talos state bucket}"
+              if [[ "$server" == "$kind_server" || "$TALOS_BASE_DOMAIN" == "$("$RUNNER_TEMP/bin/yq" -er '.base_domain' override-config/gitops.yaml)" ]]; then
+                echo "The Talos lab requires a distinct server and domain."
+                exit 1
+              fi
+              ;;
+            *) exit 1 ;;
+          esac
           if [[ -z "$server" ]] || [[ "$server" == "_Replace_me" ]] || [[ "$server" == "null" ]]; then
             echo "public_gateway_dns_target must contain the Apex-Sync server IP or hostname."
             exit 1
@@ -78,6 +106,7 @@ jobs:
         shell: bash
         env:
           APEX_SYNC_SSH_PRIVATE_KEY: ${{ secrets.APEX_SYNC_SSH_PRIVATE_KEY }}
+          APEX_SYNC_SSH_KNOWN_HOSTS: ${{ vars.APEX_SYNC_SSH_KNOWN_HOSTS }}
         run: |
           set -euo pipefail
 
@@ -86,41 +115,16 @@ jobs:
           printf '%s\n' "$APEX_SYNC_SSH_PRIVATE_KEY" > "$SSH_KEY_PATH"
           chmod 0600 "$SSH_KEY_PATH"
           ssh-keygen -y -f "$SSH_KEY_PATH" >/dev/null
-
-      - name: Verify SSH connectivity and server prerequisites
-        shell: bash
-        env:
-          SERVER: ${{ steps.target.outputs.server }}
-        run: |
-          set -euo pipefail
-
-          ssh_options=(
-            -i "$RUNNER_TEMP/apex-sync-ssh-key"
-            -o BatchMode=yes
-            -o ConnectTimeout=15
-            -o StrictHostKeyChecking=no
-            -o UserKnownHostsFile=/dev/null
-          )
-
-          ssh "${ssh_options[@]}" "$SSH_USER@$SERVER" 'bash -se' <<'REMOTE'
-          required_commands=(ansible-galaxy ansible-playbook docker flock git jq terraform yq)
-          for command in "${required_commands[@]}"; do
-            if ! command -v "$command" >/dev/null 2>&1; then
-              echo "Required server command is missing: $command"
-              exit 1
-            fi
-          done
-
-          echo "Connected host: $(hostname)"
-          echo "Connected user: $(id -un)"
-          git --version
-          terraform version
-          yq --version
-          ansible-playbook --version
-          docker info --format 'Docker server: {{.ServerVersion}}'
-          df -h /home/apex-sync
-          test -w /home/apex-sync
-          REMOTE
+          printf '%s\n' "${APEX_SYNC_SSH_KNOWN_HOSTS:?Missing pinned server host key}" > "$RUNNER_TEMP/known_hosts"
+          cat > "$RUNNER_TEMP/ssh_config" <<EOF
+          Host *
+            BatchMode yes
+            ConnectTimeout 15
+            IdentitiesOnly yes
+            IdentityFile $SSH_KEY_PATH
+            StrictHostKeyChecking yes
+            UserKnownHostsFile $RUNNER_TEMP/known_hosts
+          EOF
 
       - name: Clone or synchronize exact triggering commit
         shell: bash
@@ -135,23 +139,19 @@ jobs:
             exit 1
           fi
 
-          ssh_options=(
-            -i "$RUNNER_TEMP/apex-sync-ssh-key"
-            -o BatchMode=yes
-            -o ConnectTimeout=15
-            -o StrictHostKeyChecking=no
-            -o UserKnownHostsFile=/dev/null
-          )
-
-          ssh "${ssh_options[@]}" "$SSH_USER@$SERVER" \
+          ssh -F "$RUNNER_TEMP/ssh_config" "$SSH_USER@$SERVER" \
             "bash -se -- '$COMMIT_SHA' '$REMOTE_REPO' '$REPOSITORY_URL'" <<'REMOTE'
+          for command in ansible-galaxy ansible-playbook flock git jq terraform yq kubectl python3; do
+            command -v "$command" >/dev/null || { echo "Missing server command: $command"; exit 1; }
+          done
           commit_sha="$1"
           repository_dir="$2"
           repository_url="$3"
 
           if [[ -d "$repository_dir/.git" ]]; then
             echo "Existing repository found at $repository_dir; fetching origin."
-            git -C "$repository_dir" remote set-url origin "$repository_url"
+            [[ "$(git -C "$repository_dir" remote get-url origin)" == "$repository_url" ]] ||
+              { echo "Unexpected bootstrap repository origin."; exit 1; }
           elif [[ -e "$repository_dir" ]]; then
             echo "Repository destination exists but is not a Git repository: $repository_dir"
             exit 1
@@ -166,8 +166,7 @@ jobs:
             git -C "$repository_dir" fetch origin "$commit_sha"
           fi
           git -C "$repository_dir" cat-file -e "${commit_sha}^{commit}"
-          git -C "$repository_dir" checkout --force -B main "$commit_sha"
-          git -C "$repository_dir" reset --hard "$commit_sha"
+          git -C "$repository_dir" checkout --detach "$commit_sha"
 
           actual_sha="$(git -C "$repository_dir" rev-parse HEAD)"
           if [[ "$actual_sha" != "$commit_sha" ]]; then
@@ -181,6 +180,8 @@ jobs:
       - name: Run remote bootstrap and verification
         shell: bash
         env:
+          TALOS_BASE_DOMAIN: ${{ vars.APEX_SYNC_TALOS_BASE_DOMAIN }}
+          TALOS_STATE_BUCKET: ${{ vars.APEX_SYNC_TALOS_STATE_BUCKET }}
           APP_ID: ${{ secrets.APP_ID }}
           APP_INSTALLATION_ID: ${{ secrets.APP_INSTALLATION_ID }}
           APP_PRIVATE_KEY: ${{ secrets.APP_PRIVATE_KEY }}
@@ -191,49 +192,22 @@ jobs:
         run: |
           set -euo pipefail
 
-          ssh_options=(
-            -T
-            -i "$RUNNER_TEMP/apex-sync-ssh-key"
-            -o BatchMode=yes
-            -o ConnectTimeout=15
-            -o StrictHostKeyChecking=no
-            -o UserKnownHostsFile=/dev/null
-          )
-
+          umask 077
           {
-            printf '%s\0' "$APP_ID"
-            printf '%s\0' "$APP_INSTALLATION_ID"
-            printf '%s\0' "$APP_PRIVATE_KEY"
-            printf '%s\0' "$AWS_ACCESS_KEY_ID"
-            printf '%s\0' "$AWS_SECRET_ACCESS_KEY"
-          } | ssh "${ssh_options[@]}" "$SSH_USER@$SERVER" \
-            "bash '$REMOTE_REPO/scripts/ci-remote-bootstrap.sh' '$COMMIT_SHA'"
-
-      - name: Retrieve OIDC kubeconfig artifact
-        shell: bash
-        env:
-          SERVER: ${{ steps.target.outputs.server }}
-        run: |
-          set -euo pipefail
-
-          scp_options=(
-            -i "$RUNNER_TEMP/apex-sync-ssh-key"
-            -o BatchMode=yes
-            -o ConnectTimeout=15
-            -o StrictHostKeyChecking=no
-            -o UserKnownHostsFile=/dev/null
-          )
-
-          scp "${scp_options[@]}" \
-            "$SSH_USER@$SERVER:$REMOTE_REPO/terraform/stack/main/artifacts/kubectl-oidc-kubeconfig.yaml" \
-            "$RUNNER_TEMP/kubectl-oidc-kubeconfig.yaml"
-
+            printf '%s\0' "$APP_ID" "$APP_INSTALLATION_ID" "$APP_PRIVATE_KEY" "$AWS_ACCESS_KEY_ID" "$AWS_SECRET_ACCESS_KEY"
+            if [[ "$TARGET" == talos ]]; then
+              printf '%s\0' "$SERVER" "$TALOS_BASE_DOMAIN" "$TALOS_STATE_BUCKET"
+            fi
+          } | ssh -T -F "$RUNNER_TEMP/ssh_config" "$SSH_USER@$SERVER" \
+            "bash '$REMOTE_REPO/scripts/ci-remote-bootstrap.sh' '$COMMIT_SHA' '$TARGET'" \
+            > "$RUNNER_TEMP/kubectl-oidc-kubeconfig.yaml"
           test -s "$RUNNER_TEMP/kubectl-oidc-kubeconfig.yaml"
 
       - name: Upload OIDC kubeconfig artifact
+        if: success()
         uses: actions/upload-artifact@v4
         with:
-          name: kubectl-oidc-kubeconfig-${{ github.sha }}
+          name: kubectl-oidc-kubeconfig-${{ github.sha }}${{ inputs.target == 'talos' && '-talos' || '' }}
           path: ${{ runner.temp }}/kubectl-oidc-kubeconfig.yaml
           if-no-files-found: error
           retention-days: 7
@@ -241,4 +215,4 @@ jobs:
       - name: Remove temporary SSH key
         if: always()
         shell: bash
-        run: rm -f -- "$RUNNER_TEMP/apex-sync-ssh-key"
+        run: rm -f -- "$RUNNER_TEMP/apex-sync-ssh-key" "$RUNNER_TEMP/known_hosts" "$RUNNER_TEMP/ssh_config" "$RUNNER_TEMP/kubectl-oidc-kubeconfig.yaml"

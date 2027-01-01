@@ -33,11 +33,11 @@ module "talos_libvirt" {
 }
 
 locals {
-  repo_root       = abspath("${path.root}/../../../")
-  custom_config   = yamldecode(file("${local.repo_root}/override-config/talos.yaml"))
-  gitops_config   = yamldecode(file("${local.repo_root}/override-config/gitops.yaml"))
-  artifacts_dir   = abspath("${path.root}/artifacts/${terraform.workspace}/${var.cluster_name}")
-  kubeconfig_path = "${local.artifacts_dir}/kubeconfig"
+  repo_root            = abspath("${path.root}/../../../")
+  custom_config        = yamldecode(file("${local.repo_root}/override-config/talos.yaml"))
+  artifacts_dir        = abspath("${path.root}/artifacts/${terraform.workspace}/${var.cluster_name}")
+  kubeconfig_path      = "${local.artifacts_dir}/kubeconfig"
+  oidc_kubeconfig_path = "${local.artifacts_dir}/kubectl-oidc-kubeconfig.yaml"
 
   talos_bootstrap = {
     cluster_name        = var.cluster_name
@@ -45,8 +45,8 @@ locals {
     kubeconfig_path     = local.kubeconfig_path
     api_host            = module.talos_libvirt.network.gateway_ip
     api_port            = 7443
-    public_api_dns_name = "${local.gitops_config.kubernetes_api_subdomain}.${local.gitops_config.base_domain}"
-    oidc_issuer_url     = "https://keycloak.${local.gitops_config.base_domain}/realms/oidc"
+    public_api_dns_name = "${local.config.kubernetes_api_subdomain}.${local.platform_config.base_domain}"
+    oidc_issuer_url     = "https://keycloak.${local.platform_config.base_domain}/realms/oidc"
     cilium_values_path  = local_file.cilium_values.filename
     control_plane       = module.talos_libvirt.control_plane_nodes
     workers             = module.talos_libvirt.worker_nodes

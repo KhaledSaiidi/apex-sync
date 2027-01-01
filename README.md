@@ -9,7 +9,7 @@ The repo is organized around a short bootstrap phase and a longer GitOps phase:
 2. Review the tracked baseline values in `override-config/`.
 3. Create `.env.bootstrap` for sensitive bootstrap inputs.
 4. Run `scripts/bootstrap.sh`.
-5. Terraform creates the Kind cluster and writes its kubeconfig.
+5. Terraform provisions Kind or Talos and prepares the admin kubeconfig.
 6. Terraform renders Argo CD and Ansible artifacts.
 7. Ansible installs Cilium, installs Argo CD, creates bootstrap secrets, and
    applies the root Argo CD application.
@@ -64,9 +64,9 @@ GitOps then manages:
 ## Repository Layout
 
 - `scripts/bootstrap.sh`: main bootstrap entrypoint; runs Terraform apply.
-- `scripts/destroy.sh`: destroys the Kind cluster and cleans generated files.
+- `scripts/destroy.sh`: destroys the selected deployment and removes its generated files.
 - `override-config/`: tracked baseline configuration values used by bootstrap.
-- `terraform/stack/main`: Terraform entrypoint.
+- `terraform/stack/main` and `terraform/stack/talos`: Kind and Talos Terraform roots.
 - `terraform/modules/kind`: creates the local Kind cluster and kubeconfig.
 - `terraform/modules/argocd`: renders Argo CD Helm values and root app.
 - `terraform/modules/bootstrap_ansible`: renders Ansible inventory/vars and runs Ansible.
@@ -96,7 +96,7 @@ Install or have available:
 - `ansible-playbook`
 - `ansible-galaxy`
 
-The Ansible bootstrap can install `kubectl` and Helm when they are missing on
+Talos requires `kubectl` before machine installation. The Ansible bootstrap can install `kubectl` for Kind and Helm for either backend on
 supported Debian or RedHat hosts. On other OS families, install them manually.
 
 You also need:
@@ -220,17 +220,20 @@ intervals, retention windows, and collector batch settings, lives in
 
 `scripts/bootstrap.sh` does the following:
 
-1. Checks for Terraform, `yq`, and `jq`.
+1. Checks for Terraform, `yq`, `jq`, and `flock` and takes a host operation lock.
 2. Loads `.env.bootstrap` when it exists and CI has not disabled local env loading.
 3. Validates the required GitHub App and AWS variables.
 4. Requires at least one YAML file in `override-config/`.
 5. Exports each YAML key as a `TF_VAR_*` variable.
-6. Runs noninteractive `terraform init` in `terraform/stack/main`.
-7. Checks the existing state for a different cluster backend, then saves and
-   verifies a Terraform plan before applying that same plan noninteractively.
-8. Writes Terraform logs under the runtime temp log directory.
+6. Selects the stack from `cluster_type` in `override-config/ansible.yaml`.
+   A missing selector defaults to Kind. Both wrappers use the same selection.
+7. Checks the existing state for a different backend or cluster name. Kind
+   requires Docker. Talos runs the libvirt host preflight.
+8. Saves and checks a private plan, applies that plan, and reports the
+   deployment and kubeconfig paths. Progress output excludes raw Terraform
+   diagnostics, provisioner output and state.
 
-Terraform then:
+For Kind, Terraform then:
 
 1. Reads and merges `override-config/*.yaml`.
 2. Creates the Kind cluster through `terraform/modules/kind` and writes the
@@ -265,6 +268,16 @@ Talos host needs Ansible, kubectl, HAProxy, and the `kubernetes`, `PyYAML`, and
 the GitHub App and AWS inputs as for Kind. Use at least one worker for the
 platform workloads.
 
+Use an AMD64 host with `/dev/kvm`, system libvirt, `virsh`, OVMF, iPXE,
+`xsltproc`, `curl`, `sha256sum`, and an installed HAProxy service. The bootstrap
+account needs access to `qemu:///system` and noninteractive sudo for HAProxy
+and PXE staging. Create the storage base directory first. The preflight
+checks the configured VM totals against host CPU, RAM and available disk,
+including optional data disks. It verifies the deployment's private
+`talosctl` against the pinned version and digest, downloading it on first use.
+The default two VMs request six vCPUs, 16 GiB of RAM plus host overhead,
+and 100 GiB of virtual disks.
+
 The Talos play installs the control plane and workers, bootstraps etcd, and
 verifies the admin kubeconfig through the private HAProxy listener on libvirt's
 bridge address at port `7443`. The Terraform output `kubeconfig_path` points to
@@ -294,7 +307,7 @@ are separate from this path.
 The two-VM lab uses one replica each for Garage, PostgreSQL, PgBouncer and
 Keycloak. Garage stores one copy of each object, and MySQL and ProxySQL
 replicas can share nodes. Use at least three VMs for the standard replication
-settings. Remote bootstrap automation still targets Kind.
+settings. The remote Talos target uses its own isolated deployment.
 
 Keep `machine-config/secrets.yaml`, `talosconfig`, and the bootstrap markers in
 the private deployment directory under `terraform/stack/talos/artifacts/`.
@@ -485,39 +498,40 @@ Edit `override-config/*.yaml` and `.env.bootstrap`, then bootstrap:
 
 ## Automated Bootstrap
 
-`.github/workflows/bootstrap.yml` runs when a push to `main` changes a file
-under `override-config/`. The GitHub-hosted runner only orchestrates the
-deployment: it reads `public_gateway_dns_target` from
-`override-config/gitops.yaml`, connects to the Apex-Sync server over SSH,
-clones or reuses `/home/apex-sync/apex-sync`, checks out the exact triggering
-commit, and runs the bootstrap on that server.
+[Bootstrap Apex-Sync](.github/workflows/bootstrap.yml) stays paused unless
+the repository variable `APEX_SYNC_BOOTSTRAP_ENABLED` is `true`. When enabled,
+pushes to `main` that change `override-config/**` select Kind. Manual dispatch
+defaults to Kind and offers an isolated Talos target. Review the host, DNS,
+state and triggering commit before enabling the workflow.
 
-Create a GitHub Environment named `apex-sync` with these secrets:
+| Target | GitHub environment | Host checkout | Terraform state |
+| --- | --- | --- | --- |
+| Kind | `apex-sync` | `/home/apex-sync/apex-sync` | Existing Kind S3 backend |
+| Talos | `apex-sync-talos` | `/home/apex-sync/apex-sync-talos` | Dedicated S3 bucket, `talos/terraform.tfstate`, default workspace |
 
-- `APEX_SYNC_SSH_PRIVATE_KEY`
-- `APP_ID`
-- `APP_INSTALLATION_ID`
-- `APP_PRIVATE_KEY`
-- `AWS_ACCESS_KEY_ID`
-- `AWS_SECRET_ACCESS_KEY`
+Give each environment its own `APEX_SYNC_SSH_PRIVATE_KEY`, `APP_ID`,
+`APP_INSTALLATION_ID`, `APP_PRIVATE_KEY`, `AWS_ACCESS_KEY_ID` and
+`AWS_SECRET_ACCESS_KEY` secrets. Set `APEX_SYNC_SSH_KNOWN_HOSTS` to the
+verified SSH host key entry for that environment. The AWS identity needs
+access to its state bucket and lock file, and to the corresponding Route53 zone.
 
-The AWS credentials authenticate both the configured S3 Terraform backend and
-the existing Route53 bootstrap integration. The workflow streams Terraform,
-Ansible, and verification output until the remote process finishes. For the
-initial MVP, SSH host-key checking is disabled; replace that temporary setting
-with host-key pinning before treating the workflow as hardened.
+Kind uses `public_gateway_dns_target` from `override-config/gitops.yaml`.
+Configure these additional environment variables in `apex-sync-talos`.
 
-Typical checks:
+- `APEX_SYNC_TALOS_SERVER` — dedicated libvirt host and public gateway address.
+- `APEX_SYNC_TALOS_BASE_DOMAIN` — separate DNS zone for the lab.
+- `APEX_SYNC_TALOS_STATE_BUCKET` — separate S3 bucket in `eu-west-1`.
 
-```bash
-kubectl --kubeconfig kind-kubeconfig.yaml get nodes
-kubectl --kubeconfig kind-kubeconfig.yaml -n argocd get applications
-kubectl --kubeconfig kind-kubeconfig.yaml -n argocd get pods
-```
+The Talos target selects `apex-sync-talos` as the cluster name and pins Argo CD
+to the triggering commit. The wrapper uses the isolated inputs for the API
+certificate, Keycloak issuer and gateway DNS. It rejects the Kind server,
+domain or state bucket. Prepare the lab host and its DNS before dispatch.
 
-The commands above use the default repository-root path produced by
-`kubeconfig_path: "../../../kind-kubeconfig.yaml"` in
-`override-config/ansible.yaml`. Use the configured path if you change it.
+The remote wrapper checks the exact commit, bootstraps the selected stack and
+uses Terraform's `kubeconfig_path` output for node and Argo CD verification.
+It validates the generated OIDC file against the selected cluster, public CA,
+endpoint and kubelogin configuration. Only that file is transferred to the
+runner on success. Admin kubeconfigs, Talos credentials and state stay private.
 
 ## Remote Kubernetes API Access
 
@@ -553,8 +567,9 @@ Both backends use the same Keycloak group bindings for cluster-wide RBAC:
 `KubernetesDeveloper` adds secret-read and selected workload-edit permissions,
 and `KubernetesAdmin` uses `cluster-admin`.
 
-The Kind GitHub Actions workflow publishes the `kubectl-oidc-kubeconfig-<commit>`
-artifact after bootstrap. On Talos, use the local artifact after OIDC activation.
+The workflow publishes `kubectl-oidc-kubeconfig-<commit>` for Kind and
+`kubectl-oidc-kubeconfig-<commit>-talos` for Talos after successful verification.
+For local bootstrap, use the file at the reported OIDC kubeconfig path.
 Both files are credential-free. Install the `kubelogin` plugin once
 (the Krew plugin name is `oidc-login`), then use the OIDC kubeconfig:
 
@@ -569,31 +584,48 @@ refresh the locally cached token.
 kubectl --kubeconfig kind-api-kubeconfig.yaml get nodes
 ```
 
-## Generated Files
+## Recovery and cleanup
 
-Bootstrap creates local generated content:
+Use `terraform output -raw kubeconfig_path` and
+`terraform output -raw oidc_kubeconfig_path` in the selected Terraform root
+with the same backend settings as bootstrap. The isolated workflow uses
+`TF_DATA_DIR` set to the absolute path of `terraform/stack/talos/.terraform-lab`
+in its checkout. The local Talos admin file is
+`terraform/stack/talos/artifacts/<workspace>/<cluster>/kubeconfig`.
 
-- `kind-kubeconfig.yaml`
-- `terraform/stack/main/artifacts/`
-- `terraform/stack/main/.terraform/`
-- `.ansible/`
-- runtime temp logs
+Keep encrypted backups of the state and private Talos deployment directory,
+including `machine-config/secrets.yaml`, `talosconfig`, node configurations,
+installation and etcd markers, `oidc-requested`, and the admin kubeconfigs.
+Restore the matching directory and state together on the same libvirt host
+before retrying. Keep the cluster name, workspace, VM disks and network
+unchanged. The OIDC file alone cannot recover a cluster.
 
-Terraform state is stored in the S3 backend configured by
-`terraform/stack/main/backend.tf`. The remaining entries are runtime artifacts
-and are not part of the desired GitOps state.
-
-## Destroy
-
-To destroy Terraform-managed bootstrap resources:
+To destroy an authorized deployment, use the same checkout, target, credentials,
+cluster name and workspace used during bootstrap. For the isolated lab, set
+`APEX_SYNC_TARGET=talos` and the three Talos environment variables above on
+the lab host. For ordinary local deployments use the YAML selector.
 
 ```bash
 ./scripts/destroy.sh
 ```
 
-Terraform destroy deletes the Terraform-managed Kind cluster. When destruction
-succeeds, the script also removes generated Terraform, Ansible, and log
-artifacts.
+The wrapper checks state ownership, saves a destroy plan and applies that
+plan. Talos removes the managed VMs, volumes, pool, network, the PXE directory
+identified by the deployment's state UUID, and the selected cluster's HAProxy
+blocks and private artifacts. Other PXE directories, libvirt deployments,
+Terraform lock files and shared caches remain in place. If HAProxy cleanup
+fails after Terraform completes, rerun `ansible/playbooks/cleanup-talos.yml`
+with the original `cluster_name` on that host before removing its artifacts.
+
+## Migrating from Kind to Talos
+
+A backend switch against occupied state is refused. Provision a separate
+Talos deployment with a new workspace or isolated state bucket, unique name,
+host and DNS target. Back up the existing databases, object storage and PVC
+data. Restore them into Talos, verify the gateway, storage and both admin and
+OIDC access, then cut over DNS and traffic. Retain Kind and its state for
+rollback until the cutover is accepted. Destroy Kind separately with its
+original inputs when authorized.
 
 ## Current Caveats
 

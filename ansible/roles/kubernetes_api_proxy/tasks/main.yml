@@ -21,7 +21,8 @@
   become: true
   ansible.builtin.blockinfile:
     path: "{{ kubernetes_api_proxy_haproxy_config }}"
-    marker: "# {mark} APEX-SYNC KUBERNETES API"
+    marker: >-
+      # {mark} APEX-SYNC {{ 'TALOS PUBLIC API ' ~ talos.cluster_name if talos is defined else 'KUBERNETES API' }}
     validate: haproxy -c -f %s
     block: |
       frontend kubernetes_api

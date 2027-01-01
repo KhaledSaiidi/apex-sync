@@ -105,3 +105,9 @@ output "kubeconfig_path" {
   value       = local.kubeconfig_path
   depends_on  = [terraform_data.bootstrap_ansible]
 }
+
+output "oidc_kubeconfig_path" {
+  description = "Credential-free kubectl OIDC configuration path after activation."
+  value       = local.oidc_kubeconfig_path
+  depends_on  = [terraform_data.talos_oidc]
+}

@@ -16,6 +16,9 @@ locals {
   # Talos starts with neither Flannel nor kube-proxy. Cilium reaches the API
   # through the node-local KubePrism listener configured by the Talos play.
   platform_config = merge(local.config, local.lab_config, {
+    base_domain                      = coalesce(var.talos_base_domain, local.config.base_domain)
+    public_gateway_dns_target        = coalesce(var.talos_public_gateway_dns_target, local.config.public_gateway_dns_target)
+    external_dns_txt_owner_id        = var.talos_base_domain != "" ? var.cluster_name : local.config.external_dns_txt_owner_id
     stateful_resources_anti_affinity = local.two_node_lab ? "none" : "kubernetes.io/hostname"
     cilium_ipam_mode                 = "kubernetes"
     cilium_k8s_service_host          = "localhost"
@@ -25,7 +28,7 @@ locals {
     metallb_addresses_start          = module.talos_libvirt.network.load_balancer_first_ip
     metallb_addresses_end            = module.talos_libvirt.network.load_balancer_last_ip
     gitops_root_app_path             = "gitops/argo-apps/overlays/talos/root"
-    gitops_root_app_target_revision  = coalesce(try(local.config.talos_gitops_target_revision, null), local.config.gitops_root_app_target_revision)
+    gitops_root_app_target_revision  = coalesce(var.talos_gitops_target_revision, local.config.talos_gitops_target_revision, local.config.gitops_root_app_target_revision)
   })
 
   cilium_values_template = file("${local.repo_root}/gitops/apps/cilium-talos/values.yaml")
@@ -70,7 +73,7 @@ resource "local_sensitive_file" "platform_vars" {
     kubeconfig_local_path               = local.kubeconfig_path
     kubernetes_api_dns_name             = local.talos_bootstrap.public_api_dns_name
     kubernetes_api_kubeconfig_path      = "${local.artifacts_dir}/remote-kubeconfig.yaml"
-    kubernetes_api_oidc_kubeconfig_path = "${local.artifacts_dir}/kubectl-oidc-kubeconfig.yaml"
+    kubernetes_api_oidc_kubeconfig_path = local.oidc_kubeconfig_path
     kubernetes_api_oidc_issuer_url      = local.talos_bootstrap.oidc_issuer_url
     cluster_name                        = var.cluster_name
     argocd_values_local_path            = local_file.argocd_values.filename

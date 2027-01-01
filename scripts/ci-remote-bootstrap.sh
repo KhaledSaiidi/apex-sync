@@ -1,22 +1,15 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
-REPO_ROOT="$(cd -- "$SCRIPT_DIR/.." && pwd)"
+source "$(dirname -- "${BASH_SOURCE[0]}")/lib/deployment.sh"
 EXPECTED_COMMIT="${1:-}"
-TERRAFORM_DIR="$REPO_ROOT/terraform/stack/main"
+export APEX_SYNC_TARGET="${2:-kind}"
+export APEX_SYNC_REMOTE_BOOTSTRAP=1
+export APEX_SYNC_SKIP_ENV_FILE=1
+export TF_IN_AUTOMATION=1
 
-cleanup() {
-  unset \
-    TF_VAR_github_app_id \
-    TF_VAR_github_app_installation_id \
-    TF_VAR_github_app_private_key \
-    TF_VAR_aws_access_key_id \
-    TF_VAR_aws_secret_access_key \
-    AWS_ACCESS_KEY_ID \
-    AWS_SECRET_ACCESS_KEY
-}
-trap cleanup EXIT
+# Reserve stdout for the validated OIDC file. All progress goes to stderr.
+exec 3>&1 1>&2
 
 if [[ ! "$EXPECTED_COMMIT" =~ ^[0-9a-fA-F]{40}$ ]]; then
   echo "Invalid expected commit SHA."
@@ -47,40 +40,50 @@ read_payload_value TF_VAR_github_app_installation_id
 read_payload_value TF_VAR_github_app_private_key
 read_payload_value AWS_ACCESS_KEY_ID
 read_payload_value AWS_SECRET_ACCESS_KEY
-
 export TF_VAR_aws_access_key_id="$AWS_ACCESS_KEY_ID"
 export TF_VAR_aws_secret_access_key="$AWS_SECRET_ACCESS_KEY"
-export APEX_SYNC_SKIP_ENV_FILE=1
-export APEX_SYNC_REMOTE_BOOTSTRAP=1
-export TF_IN_AUTOMATION=1
 
-echo "Starting Apex-Sync bootstrap for commit $EXPECTED_COMMIT"
-"$REPO_ROOT/scripts/bootstrap.sh"
-
-KUBECONFIG_SETTING="$(yq -er '.kubeconfig_path' "$REPO_ROOT/override-config/ansible.yaml")"
-case "$KUBECONFIG_SETTING" in
-  /*)
-    KUBECONFIG_PATH="$KUBECONFIG_SETTING"
-    ;;
-  \~/*)
-    KUBECONFIG_PATH="$HOME/${KUBECONFIG_SETTING:2}"
-    ;;
-  *)
-    KUBECONFIG_PATH="$(realpath -m -- "$TERRAFORM_DIR/$KUBECONFIG_SETTING")"
-    ;;
-esac
-
-if [[ ! -f "$KUBECONFIG_PATH" ]]; then
-  echo "Kubeconfig not found after bootstrap: $KUBECONFIG_PATH"
-  exit 1
+if [[ "$APEX_SYNC_TARGET" == talos ]]; then
+  read_payload_value APEX_SYNC_TALOS_SERVER
+  read_payload_value APEX_SYNC_TALOS_BASE_DOMAIN
+  read_payload_value APEX_SYNC_TALOS_STATE_BUCKET
 fi
 
-echo "Verifying Kubernetes cluster and Argo CD"
-kubectl --kubeconfig "$KUBECONFIG_PATH" cluster-info
-kubectl --kubeconfig "$KUBECONFIG_PATH" wait --for=condition=Ready nodes --all --timeout=5m
-kubectl --kubeconfig "$KUBECONFIG_PATH" get nodes
-kubectl --kubeconfig "$KUBECONFIG_PATH" -n argocd get pods
-kubectl --kubeconfig "$KUBECONFIG_PATH" -n argocd get application app-of-apps
-kubectl --kubeconfig "$KUBECONFIG_PATH" -n argocd get applications
+echo "Starting Apex-Sync bootstrap for commit $EXPECTED_COMMIT"
+run_operation bootstrap
 
+echo "Verifying Kubernetes and Argo CD"
+kube=(kubectl --kubeconfig "$KUBECONFIG_PATH")
+"${kube[@]}" wait --for=condition=Ready nodes --all --timeout=5m
+"${kube[@]}" -n argocd get application app-of-apps -o name
+for app in cilium kubernetes-api-oidc; do
+  "${kube[@]}" -n argocd wait --for=create "application/$app" --timeout=30m
+  "${kube[@]}" -n argocd wait --for=jsonpath='{.status.sync.status}'=Synced "application/$app" --timeout=20m
+  "${kube[@]}" -n argocd wait --for=jsonpath='{.status.health.status}'=Healthy "application/$app" --timeout=20m
+done
+
+domain="$TF_VAR_base_domain"
+if [[ "$cluster_type" == talos ]]; then
+  domain="$TF_VAR_talos_base_domain"
+else
+  # A synced Kind hook may precede the replacement static pod becoming ready.
+  issuer="https://keycloak.$domain/realms/oidc"
+  for attempt in {1..60}; do
+    if "${kube[@]}" -n kube-system get pods -l component=kube-apiserver -o json |
+      jq -e --arg issuer "$issuer" '
+        (.items | length > 0) and all(.items[];
+          any(.status.conditions[]?; .type == "Ready" and .status == "True") and
+          any(.spec.containers[].command[]?; . == "--oidc-issuer-url=" + $issuer))
+      ' >/dev/null; then
+      break
+    fi
+    [[ "$attempt" != 60 ]] || fail "The Kind API server has not activated OIDC."
+    sleep 5
+  done
+fi
+
+# Compare the public certificate to the selected admin context without
+# exporting the admin file or its users. Serialize only the permitted fields.
+"${kube[@]}" config view --minify --flatten --raw -o 'jsonpath={.clusters[0].name}{"\n"}{.clusters[0].cluster.certificate-authority-data}' |
+  python3 "$REPO_ROOT/scripts/lib/oidc-artifact.py" "$OIDC_PATH" "$domain" "$TF_VAR_kubernetes_api_subdomain" >&3
 echo "Apex-Sync bootstrap and verification completed successfully."

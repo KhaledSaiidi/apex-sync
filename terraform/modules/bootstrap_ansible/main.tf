@@ -17,7 +17,7 @@ resource "local_file" "ansible_inventory" {
 
 resource "local_file" "ansible_vars" {
   filename        = "${var.artifacts_dir}/${var.project_name}-ansible-vars.yaml"
-  file_permission = "0644"
+  file_permission = "0600"
 
   content = templatefile("${path.module}/templates/ansible_vars.tpl", {
     kubeconfig_local_path                = var.kubeconfig_path

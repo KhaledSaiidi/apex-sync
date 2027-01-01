@@ -18,6 +18,10 @@ if [[ -z "$ipxe_binary" ]]; then
   exit 1
 fi
 
+if [[ "${1:-}" == --check ]]; then
+  exit 0
+fi
+
 work_dir="$(mktemp -d)"
 trap 'rm -rf -- "$work_dir"' EXIT
 

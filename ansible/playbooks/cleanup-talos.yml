@@ -1,0 +1,34 @@
+---
+- name: Remove this deployment's HAProxy listeners
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  become: true
+  tasks:
+    - name: Remove only the selected cluster's managed blocks
+      ansible.builtin.blockinfile:
+        path: /etc/haproxy/haproxy.cfg
+        marker: "# {mark} APEX-SYNC TALOS {{ item }} {{ cluster_name }}"
+        state: absent
+      loop:
+        - PUBLIC GATEWAY
+        - PUBLIC API
+        - API
+
+    - name: Inspect the remaining HAProxy listeners
+      ansible.builtin.command:
+        argv: [grep, -Eq, '^[[:space:]]*(frontend|listen)[[:space:]]', /etc/haproxy/haproxy.cfg]
+      register: remaining_listeners
+      changed_when: false
+      failed_when: remaining_listeners.rc > 1
+
+    - name: Validate remaining listeners before reloading
+      ansible.builtin.command:
+        argv: [haproxy, -c, -f, /etc/haproxy/haproxy.cfg]
+      changed_when: false
+      when: remaining_listeners.rc == 0
+
+    - name: Reload remaining listeners or stop the empty service
+      ansible.builtin.service:
+        name: haproxy
+        state: "{{ 'reloaded' if remaining_listeners.rc == 0 else 'stopped' }}"

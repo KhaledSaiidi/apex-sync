@@ -1,5 +1,6 @@
 # Terraform
 .terraform/
+.terraform-lab/
 *.tfstate
 *.tfstate.*
 *.tfplan

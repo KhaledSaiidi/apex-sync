@@ -84,4 +84,4 @@ The source links below assume `apex-sync` and `OpenStack-Talos-Control` are sibl
 
 **Done when** both paths pass on isolated hosts and the operator instructions cover bootstrap, retry, and cleanup. Enable Talos on a standing deployment only after review of its plan, backend state, and DNS target.
 
-[Apex-Sync bootstrap](../scripts/bootstrap.sh) · [Destroy](../scripts/destroy.sh) · [Remote verification](../scripts/ci-remote-bootstrap.sh) · [Bootstrap workflow](../.github/workflows/bootstrap.yml) · [Source Talos wrapper](../../OpenStack-Talos-Control/scripts/bootstrap-talos.sh)
+[Apex-Sync bootstrap](../scripts/bootstrap.sh) · [Destroy](../scripts/destroy.sh) · [Remote verification](../scripts/ci-remote-bootstrap.sh) · [Bootstrap workflow](../.github/workflows/bootstrap.yml) · [Source Talos wrapper](../../OpenStack-Talos-Control/scripts/bootstrap-talos.sh) · [Host preflight](../scripts/lib/talos-host.sh) · [Workflow setup](../README.md#automated-bootstrap) · [Recovery and cleanup](../README.md#recovery-and-cleanup) · [Migration](../README.md#migrating-from-kind-to-talos)
