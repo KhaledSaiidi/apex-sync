@@ -4,11 +4,12 @@ on:
   workflow_dispatch:
     inputs:
       target:
-        description: Deployment target
+        description: Cluster backend (config uses override-config/ansible.yaml)
         type: choice
         required: true
-        default: kind
+        default: config
         options:
+          - config
           - kind
           - talos
   push:
@@ -28,8 +29,8 @@ concurrency:
 
 env:
   SSH_USER: apex-sync
-  TARGET: ${{ inputs.target || 'kind' }}
-  REMOTE_REPO: ${{ inputs.target == 'talos' && '/home/apex-sync/apex-sync-talos' || '/home/apex-sync/apex-sync' }}
+  TARGET: ${{ inputs.target || 'config' }}
+  REMOTE_REPO: /home/apex-sync/apex-sync
   REPOSITORY_URL: https://github.com/KhaledSaiidi/apex-sync.git
 
 jobs:
@@ -39,7 +40,7 @@ jobs:
     if: ${{ vars.APEX_SYNC_BOOTSTRAP_ENABLED == 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 180
-    environment: ${{ inputs.target == 'talos' && 'apex-sync-talos' || 'apex-sync' }}
+    environment: apex-sync
 
     steps:
       - name: Checkout triggering commit
@@ -70,26 +71,10 @@ jobs:
       - name: Read and validate Apex-Sync server target
         id: target
         shell: bash
-        env:
-          TALOS_SERVER: ${{ vars.APEX_SYNC_TALOS_SERVER }}
-          TALOS_BASE_DOMAIN: ${{ vars.APEX_SYNC_TALOS_BASE_DOMAIN }}
-          TALOS_STATE_BUCKET: ${{ vars.APEX_SYNC_TALOS_STATE_BUCKET }}
         run: |
           set -euo pipefail
 
-          kind_server="$("$RUNNER_TEMP/bin/yq" -er '.public_gateway_dns_target' override-config/gitops.yaml)"
-          case "$TARGET" in
-            kind) server="$kind_server" ;;
-            talos)
-              server="${TALOS_SERVER:?Missing Talos server}"
-              : "${TALOS_BASE_DOMAIN:?Missing Talos domain}" "${TALOS_STATE_BUCKET:?Missing Talos state bucket}"
-              if [[ "$server" == "$kind_server" || "$TALOS_BASE_DOMAIN" == "$("$RUNNER_TEMP/bin/yq" -er '.base_domain' override-config/gitops.yaml)" ]]; then
-                echo "The Talos lab requires a distinct server and domain."
-                exit 1
-              fi
-              ;;
-            *) exit 1 ;;
-          esac
+          server="$("$RUNNER_TEMP/bin/yq" -er '.public_gateway_dns_target' override-config/gitops.yaml)"
           if [[ -z "$server" ]] || [[ "$server" == "_Replace_me" ]] || [[ "$server" == "null" ]]; then
             echo "public_gateway_dns_target must contain the Apex-Sync server IP or hostname."
             exit 1
@@ -180,8 +165,6 @@ jobs:
       - name: Run remote bootstrap and verification
         shell: bash
         env:
-          TALOS_BASE_DOMAIN: ${{ vars.APEX_SYNC_TALOS_BASE_DOMAIN }}
-          TALOS_STATE_BUCKET: ${{ vars.APEX_SYNC_TALOS_STATE_BUCKET }}
           APP_ID: ${{ secrets.APP_ID }}
           APP_INSTALLATION_ID: ${{ secrets.APP_INSTALLATION_ID }}
           APP_PRIVATE_KEY: ${{ secrets.APP_PRIVATE_KEY }}
@@ -195,9 +178,6 @@ jobs:
           umask 077
           {
             printf '%s\0' "$APP_ID" "$APP_INSTALLATION_ID" "$APP_PRIVATE_KEY" "$AWS_ACCESS_KEY_ID" "$AWS_SECRET_ACCESS_KEY"
-            if [[ "$TARGET" == talos ]]; then
-              printf '%s\0' "$SERVER" "$TALOS_BASE_DOMAIN" "$TALOS_STATE_BUCKET"
-            fi
           } | ssh -T -F "$RUNNER_TEMP/ssh_config" "$SSH_USER@$SERVER" \
             "bash '$REMOTE_REPO/scripts/ci-remote-bootstrap.sh' '$COMMIT_SHA' '$TARGET'" \
             > "$RUNNER_TEMP/kubectl-oidc-kubeconfig.yaml"
@@ -207,7 +187,7 @@ jobs:
         if: success()
         uses: actions/upload-artifact@v4
         with:
-          name: kubectl-oidc-kubeconfig-${{ github.sha }}${{ inputs.target == 'talos' && '-talos' || '' }}
+          name: kubectl-oidc-kubeconfig-${{ github.sha }}
           path: ${{ runner.temp }}/kubectl-oidc-kubeconfig.yaml
           if-no-files-found: error
           retention-days: 7

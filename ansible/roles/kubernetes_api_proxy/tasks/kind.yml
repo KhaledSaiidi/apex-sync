@@ -13,7 +13,7 @@
 - name: Assert Kind control-plane Docker IP is available
   ansible.builtin.assert:
     that:
-      - kubernetes_api_proxy_control_plane_ip.stdout | trim | regex_search('^[0-9]{1,3}(\.[0-9]{1,3}){3}$')
+      - kubernetes_api_proxy_control_plane_ip.stdout | trim is match('^[0-9]{1,3}(\.[0-9]{1,3}){3}$')
     fail_msg: >-
       Could not determine a valid Docker IP for
       {{ kubernetes_api_proxy_control_plane_container }}.
@@ -23,3 +23,51 @@
     kubernetes_api_proxy_backends:
       - name: control_plane
         ip: "{{ kubernetes_api_proxy_control_plane_ip.stdout | trim }}"
+
+- name: Check for an existing Kind public gateway
+  become: true
+  ansible.builtin.command:
+    argv: [grep, -Eq, '^[[:space:]]*frontend[[:space:]]+public_http([[:space:]]|$)', "{{ kubernetes_api_proxy_haproxy_config }}"]
+  register: kind_gateway
+  changed_when: false
+  failed_when: kind_gateway.rc > 1
+
+- name: Check whether this cluster manages the gateway
+  become: true
+  ansible.builtin.command:
+    argv:
+      - grep
+      - -Fxq
+      - "# BEGIN APEX-SYNC KIND PUBLIC GATEWAY {{ kubernetes_api_proxy_cluster_name }}"
+      - "{{ kubernetes_api_proxy_haproxy_config }}"
+  register: kind_managed_gateway
+  changed_when: false
+  failed_when: kind_managed_gateway.rc > 1
+
+- name: Configure a missing or managed Kind gateway
+  when: kind_gateway.rc == 1 or kind_managed_gateway.rc == 0
+  block:
+    - name: Discover the Kind worker addresses
+      ansible.builtin.command:
+        argv:
+          - docker
+          - inspect
+          - --format
+          - "{% raw %}{{.NetworkSettings.Networks.kind.IPAddress}}{% endraw %}"
+          - "{{ kubernetes_api_proxy_cluster_name }}-{{ item }}"
+      loop: [worker, worker2, worker3]
+      register: kind_workers
+      changed_when: false
+      failed_when: kind_workers.stdout | trim is not match('^[0-9]{1,3}(\.[0-9]{1,3}){3}$')
+
+    - name: Initialize the gateway with the control plane
+      ansible.builtin.set_fact:
+        kubernetes_api_proxy_gateway_nodes: "{{ kubernetes_api_proxy_backends }}"
+        kubernetes_api_proxy_gateway_marker: "KIND PUBLIC GATEWAY {{ kubernetes_api_proxy_cluster_name }}"
+
+    - name: Include each worker in the gateway
+      ansible.builtin.set_fact:
+        kubernetes_api_proxy_gateway_nodes: "{{ kubernetes_api_proxy_gateway_nodes + [{'name': item.item, 'ip': item.stdout | trim}] }}"
+      loop: "{{ kind_workers.results }}"
+      loop_control:
+        label: "{{ item.item }}"

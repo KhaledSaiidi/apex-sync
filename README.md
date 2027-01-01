@@ -290,8 +290,8 @@ settings. Set `talos_gitops_target_revision` to a published branch, tag, or
 commit containing these manifests, or leave it empty to inherit
 `gitops_root_app_target_revision`.
 
-Use a dedicated domain and gateway address for the isolated deployment.
-Configure `base_domain`, `public_gateway_dns_target` and the API hostname in
+Both backends use the same domain and gateway address.
+Configure `base_domain`, `public_gateway_dns_target` and `kubernetes_api_subdomain` in
 `override-config/gitops.yaml`. The control-plane guests need DNS and HTTPS
 access to the public Keycloak issuer through the gateway. HAProxy forwards
 TCP/80 and TCP/443 to Istio NodePorts `30080` and `30443` on the Talos VMs.
@@ -307,7 +307,7 @@ are separate from this path.
 The two-VM lab uses one replica each for Garage, PostgreSQL, PgBouncer and
 Keycloak. Garage stores one copy of each object, and MySQL and ProxySQL
 replicas can share nodes. Use at least three VMs for the standard replication
-settings. The remote Talos target uses its own isolated deployment.
+settings.
 
 Keep `machine-config/secrets.yaml`, `talosconfig`, and the bootstrap markers in
 the private deployment directory under `terraform/stack/talos/artifacts/`.
@@ -500,32 +500,22 @@ Edit `override-config/*.yaml` and `.env.bootstrap`, then bootstrap:
 
 [Bootstrap Apex-Sync](.github/workflows/bootstrap.yml) stays paused unless
 the repository variable `APEX_SYNC_BOOTSTRAP_ENABLED` is `true`. When enabled,
-pushes to `main` that change `override-config/**` select Kind. Manual dispatch
-defaults to Kind and offers an isolated Talos target. Review the host, DNS,
-state and triggering commit before enabling the workflow.
+pushes to `main` that change `override-config/**` use `cluster_type` in
+`override-config/ansible.yaml`. Manual dispatch defaults to that setting and
+can select Kind or Talos for one run. A missing selector defaults to Kind.
 
-| Target | GitHub environment | Host checkout | Terraform state |
-| --- | --- | --- | --- |
-| Kind | `apex-sync` | `/home/apex-sync/apex-sync` | Existing Kind S3 backend |
-| Talos | `apex-sync-talos` | `/home/apex-sync/apex-sync-talos` | Dedicated S3 bucket, `talos/terraform.tfstate`, default workspace |
-
-Give each environment its own `APEX_SYNC_SSH_PRIVATE_KEY`, `APP_ID`,
-`APP_INSTALLATION_ID`, `APP_PRIVATE_KEY`, `AWS_ACCESS_KEY_ID` and
+Use one GitHub environment named `apex-sync` with `APEX_SYNC_SSH_PRIVATE_KEY`,
+`APP_ID`, `APP_INSTALLATION_ID`, `APP_PRIVATE_KEY`, `AWS_ACCESS_KEY_ID` and
 `AWS_SECRET_ACCESS_KEY` secrets. Set `APEX_SYNC_SSH_KNOWN_HOSTS` to the
-verified SSH host key entry for that environment. The AWS identity needs
-access to its state bucket and lock file, and to the corresponding Route53 zone.
+verified host key entry. The AWS identity needs access to the state bucket,
+lock file and configured Route53 hosted zone.
 
-Kind uses `public_gateway_dns_target` from `override-config/gitops.yaml`.
-Configure these additional environment variables in `apex-sync-talos`.
-
-- `APEX_SYNC_TALOS_SERVER` — dedicated libvirt host and public gateway address.
-- `APEX_SYNC_TALOS_BASE_DOMAIN` — separate DNS zone for the lab.
-- `APEX_SYNC_TALOS_STATE_BUCKET` — separate S3 bucket in `eu-west-1`.
-
-The Talos target selects `apex-sync-talos` as the cluster name and pins Argo CD
-to the triggering commit. The wrapper uses the isolated inputs for the API
-certificate, Keycloak issuer and gateway DNS. It rejects the Kind server,
-domain or state bucket. Prepare the lab host and its DNS before dispatch.
+The runner connects to `public_gateway_dns_target` from `override-config/gitops.yaml`
+and uses `/home/apex-sync/apex-sync` for both backends. The same file supplies
+the base domain, API subdomain, hosted zone ID and ExternalDNS owner. The
+existing wildcard DNS record routes both backends to that host. The selected
+cluster configures its own HAProxy listeners, certificates and Keycloak issuer.
+Remote Talos pins its GitOps revision to the triggering commit.
 
 The remote wrapper checks the exact commit, bootstraps the selected stack and
 uses Terraform's `kubeconfig_path` output for node and Argo CD verification.
@@ -536,7 +526,7 @@ runner on success. Admin kubeconfigs, Talos credentials and state stay private.
 ## Remote Kubernetes API Access
 
 Bootstrap derives the API hostname from `kubernetes_api_subdomain` and
-`base_domain`; the default is `api.kube-forge.com`. Kind includes this hostname
+`base_domain`. Kind includes this hostname
 in the API server certificate, and Talos includes it in each control-plane
 certificate. Bootstrap checks the public TLS name through HAProxy and uses the
 selected kubeconfig context to identify the cluster. Kind writes
@@ -567,10 +557,9 @@ Both backends use the same Keycloak group bindings for cluster-wide RBAC:
 `KubernetesDeveloper` adds secret-read and selected workload-edit permissions,
 and `KubernetesAdmin` uses `cluster-admin`.
 
-The workflow publishes `kubectl-oidc-kubeconfig-<commit>` for Kind and
-`kubectl-oidc-kubeconfig-<commit>-talos` for Talos after successful verification.
-For local bootstrap, use the file at the reported OIDC kubeconfig path.
-Both files are credential-free. Install the `kubelogin` plugin once
+The workflow publishes `kubectl-oidc-kubeconfig-<commit>` after successful
+verification of the selected backend. For local bootstrap, use the file at
+the reported OIDC kubeconfig path. The OIDC file is credential-free. Install the `kubelogin` plugin once
 (the Krew plugin name is `oidc-login`), then use the OIDC kubeconfig:
 
 ```bash
@@ -588,9 +577,7 @@ kubectl --kubeconfig kind-api-kubeconfig.yaml get nodes
 
 Use `terraform output -raw kubeconfig_path` and
 `terraform output -raw oidc_kubeconfig_path` in the selected Terraform root
-with the same backend settings as bootstrap. The isolated workflow uses
-`TF_DATA_DIR` set to the absolute path of `terraform/stack/talos/.terraform-lab`
-in its checkout. The local Talos admin file is
+with the same backend settings as bootstrap. The local Talos admin file is
 `terraform/stack/talos/artifacts/<workspace>/<cluster>/kubeconfig`.
 
 Keep encrypted backups of the state and private Talos deployment directory,
@@ -601,31 +588,30 @@ before retrying. Keep the cluster name, workspace, VM disks and network
 unchanged. The OIDC file alone cannot recover a cluster.
 
 To destroy an authorized deployment, use the same checkout, target, credentials,
-cluster name and workspace used during bootstrap. For the isolated lab, set
-`APEX_SYNC_TARGET=talos` and the three Talos environment variables above on
-the lab host. For ordinary local deployments use the YAML selector.
+cluster name and workspace used during bootstrap. If manual dispatch overrode
+the configured backend, set `APEX_SYNC_TARGET` to the deployed backend on the
+host for cleanup.
 
 ```bash
 ./scripts/destroy.sh
 ```
 
 The wrapper checks state ownership, saves a destroy plan and applies that
-plan. Talos removes the managed VMs, volumes, pool, network, the PXE directory
-identified by the deployment's state UUID, and the selected cluster's HAProxy
-blocks and private artifacts. Other PXE directories, libvirt deployments,
+plan. Both backends remove their managed HAProxy listeners. Talos also
+removes the managed VMs, volumes, pool, network, the PXE directory identified
+by the deployment's state UUID, and its private artifacts. Other PXE directories, libvirt deployments,
 Terraform lock files and shared caches remain in place. If HAProxy cleanup
-fails after Terraform completes, rerun `ansible/playbooks/cleanup-talos.yml`
-with the original `cluster_name` on that host before removing its artifacts.
+fails after Terraform completes, rerun `ansible/playbooks/cleanup-proxy.yml`
+with the original `cluster_type` and `cluster_name` on that host before removing its artifacts.
 
 ## Migrating from Kind to Talos
 
-A backend switch against occupied state is refused. Provision a separate
-Talos deployment with a new workspace or isolated state bucket, unique name,
-host and DNS target. Back up the existing databases, object storage and PVC
-data. Restore them into Talos, verify the gateway, storage and both admin and
-OIDC access, then cut over DNS and traffic. Retain Kind and its state for
-rollback until the cutover is accepted. Destroy Kind separately with its
-original inputs when authorized.
+Only one backend serves the deployment at a time. A backend switch against
+occupied state is refused. Back up the databases, object storage and PVC data
+before an authorized teardown of the old cluster. Select the new backend,
+bootstrap on the same host and restore the data. Verify gateway, storage and
+admin and OIDC access. The configured domain, wildcard DNS and gateway address
+stay the same.
 
 ## Current Caveats
 

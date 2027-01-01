@@ -3,7 +3,7 @@
   ansible.builtin.assert:
     that:
       - kubernetes_api_proxy_dns_name | length > 0
-      - kubernetes_api_proxy_port | string | regex_search('^[0-9]+$')
+      - kubernetes_api_proxy_port | string is match('^[0-9]+$')
       - kubernetes_api_proxy_source_kubeconfig | length > 0
       - kubernetes_api_proxy_remote_kubeconfig | length > 0
       - kubernetes_api_proxy_oidc_kubeconfig | length > 0
@@ -16,6 +16,10 @@
 - name: Configure the Talos public gateway
   ansible.builtin.import_tasks: talos.yml
   when: talos is defined
+
+- name: Configure the selected gateway backends
+  ansible.builtin.import_tasks: gateway.yml
+  when: kubernetes_api_proxy_gateway_nodes is defined
 
 - name: Add Kubernetes API TCP passthrough to HAProxy
   become: true
@@ -43,7 +47,7 @@
   ansible.builtin.service:
     name: haproxy
     state: reloaded
-  when: kubernetes_api_proxy_haproxy_config_result.changed or talos is defined
+  when: kubernetes_api_proxy_haproxy_config_result.changed or kubernetes_api_proxy_gateway_nodes is defined
 
 - name: Read the local bootstrap kubeconfig
   ansible.builtin.command:

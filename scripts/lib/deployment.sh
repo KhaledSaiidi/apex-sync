@@ -88,40 +88,15 @@ load_deployment() {
     done <<< "$config_entries"
   done
 
-  cluster_type="${TF_VAR_cluster_type-kind}"
-  init_args=(-input=false)
-  case "${APEX_SYNC_TARGET:-local}" in
-    local)
-      [[ "${APEX_SYNC_REMOTE_BOOTSTRAP:-0}" != 1 ]] || fail "Remote bootstrap requires an explicit target."
-      ;;
-    kind)
-      [[ "$cluster_type" == kind ]] || fail "The Kind target requires cluster_type: kind."
-      ;;
-    talos)
-      # The isolated target uses a dedicated checkout, bucket and state key.
-      # Use these same inputs when operating on the lab from its host.
-      cluster_type=talos
-      export TF_VAR_cluster_name=apex-sync-talos
-      if [[ "${APEX_SYNC_REMOTE_BOOTSTRAP:-0}" == 1 ]]; then
-        export TF_VAR_talos_gitops_target_revision="$EXPECTED_COMMIT"
-      fi
-      export TF_WORKSPACE=default
-      export TF_DATA_DIR="$REPO_ROOT/terraform/stack/talos/.terraform-lab"
-      export TF_VAR_talos_base_domain="${APEX_SYNC_TALOS_BASE_DOMAIN:?Missing isolated Talos domain}"
-      export TF_VAR_talos_public_gateway_dns_target="${APEX_SYNC_TALOS_SERVER:?Missing isolated Talos address}"
-      bucket="${APEX_SYNC_TALOS_STATE_BUCKET:?Missing isolated Talos state bucket}"
-      [[ "$bucket" =~ ^[a-z0-9][a-z0-9.-]+[a-z0-9]$ ]] || fail "Invalid Talos state bucket."
-      [[ "$bucket" != "$(awk -F'"' '/^[[:space:]]*bucket[[:space:]]*=/{print $2}' "$REPO_ROOT/terraform/stack/main/backend.tf")" ]] ||
-        fail "The Talos lab requires a separate state bucket."
-      [[ "$TF_VAR_talos_base_domain" =~ ^[a-zA-Z0-9.-]+\.[a-zA-Z]+$ &&
-         "$TF_VAR_talos_base_domain" != "$TF_VAR_base_domain" ]] || fail "Use a separate Talos DNS zone."
-      [[ "$TF_VAR_talos_public_gateway_dns_target" =~ ^[a-zA-Z0-9.-]+$ &&
-         "$TF_VAR_talos_public_gateway_dns_target" != "$TF_VAR_public_gateway_dns_target" ]] ||
-        fail "Use a separate Talos host."
-      init_args+=(-reconfigure "-backend-config=bucket=$bucket" -backend-config=key=talos/terraform.tfstate)
-      ;;
-    *) fail "APEX_SYNC_TARGET must be local, kind or talos." ;;
+  # Manual dispatch can select a backend for this run.
+  case "${APEX_SYNC_TARGET:-config}" in
+    config|local) cluster_type="${TF_VAR_cluster_type-kind}" ;;
+    kind|talos) cluster_type="$APEX_SYNC_TARGET" ;;
+    *) fail "Select config, kind or talos." ;;
   esac
+  if [[ "$cluster_type" == talos && "${APEX_SYNC_REMOTE_BOOTSTRAP:-0}" == 1 ]]; then
+    export TF_VAR_talos_gitops_target_revision="$EXPECTED_COMMIT"
+  fi
 
   case "$cluster_type" in
     kind)  TERRAFORM_DIR="$REPO_ROOT/terraform/stack/main"; other_module=talos_libvirt ;;
@@ -245,13 +220,13 @@ plan_operation() {
 run_operation() {
   local operation="$1"
   load_deployment
-  terraform_step init "${init_args[@]}"
+  terraform_step init -input=false
   workspace="$(terraform workspace show)"
   [[ "$workspace" =~ ^[a-zA-Z0-9_-]+$ ]] || fail "Invalid Terraform workspace."
   check_state "$operation"
 
   if [[ "$cluster_type" == kind ]]; then
-    require_commands docker
+    require_commands docker ansible-playbook
     docker info >/dev/null || fail "Cannot reach the Docker daemon."
     if [[ "$operation" == destroy ]]; then
       # Older state predates these outputs. Keep its configured admin path
@@ -269,9 +244,9 @@ run_operation() {
   plan_operation "$operation"
   terraform_step apply -input=false -lock-timeout=10m "$plan_file"
   if [[ "$operation" == destroy ]]; then
+    ansible-playbook -i localhost, -c local "$REPO_ROOT/ansible/playbooks/cleanup-proxy.yml" \
+      --extra-vars "cluster_type=$cluster_type cluster_name=$cluster_name" >&2
     if [[ "$cluster_type" == talos ]]; then
-      ansible-playbook -i localhost, -c local "$REPO_ROOT/ansible/playbooks/cleanup-talos.yml" \
-        --extra-vars "cluster_name=$cluster_name" >&2
       rm -rf --one-file-system -- "$artifacts_dir"
     else
       rm -f -- "$OIDC_PATH"

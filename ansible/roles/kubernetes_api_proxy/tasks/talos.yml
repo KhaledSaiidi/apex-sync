@@ -2,6 +2,8 @@
 - name: Use the Terraform control-plane addresses for the API
   ansible.builtin.set_fact:
     kubernetes_api_proxy_backends: "{{ talos.control_plane }}"
+    kubernetes_api_proxy_gateway_nodes: "{{ talos.control_plane + talos.workers }}"
+    kubernetes_api_proxy_gateway_marker: "TALOS PUBLIC GATEWAY {{ talos.cluster_name }}"
 
 - name: Remove the packaged Kind gateway defaults before installing Talos listeners
   become: true
@@ -10,25 +12,3 @@
     marker: "# {mark} APEX-SYNC PUBLIC GATEWAY"
     state: absent
     validate: haproxy -c -f %s
-
-- name: Route the public gateway to Istio NodePorts on the Talos VMs
-  become: true
-  ansible.builtin.blockinfile:
-    path: "{{ kubernetes_api_proxy_haproxy_config }}"
-    marker: "# {mark} APEX-SYNC TALOS PUBLIC GATEWAY {{ talos.cluster_name }}"
-    validate: haproxy -c -f %s
-    block: |
-      {% for protocol, port, node_port in [('http', 80, 30080), ('https', 443, 30443)] %}
-      frontend public_{{ protocol }}
-        bind *:{{ port }}
-        mode tcp
-        default_backend istio_gateway_{{ protocol }}
-
-      backend istio_gateway_{{ protocol }}
-        mode tcp
-        balance roundrobin
-        option tcp-check
-      {% for node in talos.control_plane + talos.workers %}
-        server {{ node.name }} {{ node.ip }}:{{ node_port }} check
-      {% endfor %}
-      {% endfor %}

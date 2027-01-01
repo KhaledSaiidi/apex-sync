@@ -71,8 +71,8 @@ The source links below assume `apex-sync` and `OpenStack-Talos-Control` are sibl
 ## Iteration 6 — Finish local and remote operations and rollout
 
 1. Use the same backend selection and kubeconfig path in bootstrap, destroy, and remote verification. Run Docker checks for Kind. For Talos, check KVM/libvirt access, OVMF availability, PXE directory permissions, host capacity, and pinned `talosctl`. Use the existing Apex-Sync wrappers as entry points and borrow the source's preflight and output-summary patterns.
-2. Add an isolated Talos workflow target with separate backend state, credentials, and deployment address. Keep the existing Kind deployment as the default target. Verify the OIDC artifact is published only from a successful run and that logs and artifacts exclude Talos secrets and admin kubeconfigs. Ensure an authorized Talos destroy removes only that deployment's managed VMs, disks, network, and per-deployment PXE files.
-3. Complete the regression matrix and document backend selection, host prerequisites, recovery artifacts, and the supported migration path. Treat switching an existing Kind deployment as a separate migration with its own state and data cutover.
+2. Use the configured backend for automatic bootstrap and allow manual selection. Keep Kind as the default. Both backends use the configured domain, wildcard DNS, gateway and hosted zone. Validate the lab in an isolated environment. Verify the OIDC artifact is published only from a successful run and that logs and artifacts exclude Talos secrets and admin kubeconfigs. Ensure an authorized Talos destroy removes only that deployment's managed VMs, disks, network, and per-deployment PXE files.
+3. Complete the regression matrix and document backend selection, host prerequisites, recovery artifacts, and the supported migration path. Require an explicit migration with backup, authorized teardown and restore before switching an occupied deployment.
 
 | Check | Pass condition |
 | --- | --- |

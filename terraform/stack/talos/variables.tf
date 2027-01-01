@@ -37,18 +37,6 @@ variable "aws_secret_access_key" {
   sensitive = true
 }
 
-variable "talos_base_domain" {
-  description = "Optional isolated Talos DNS zone."
-  type        = string
-  default     = ""
-}
-
-variable "talos_public_gateway_dns_target" {
-  description = "Optional isolated Talos gateway address."
-  type        = string
-  default     = ""
-}
-
 variable "talos_gitops_target_revision" {
   description = "Talos GitOps revision. An empty value inherits the shared revision."
   type        = string

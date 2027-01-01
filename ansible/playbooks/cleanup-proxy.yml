@@ -8,12 +8,17 @@
     - name: Remove only the selected cluster's managed blocks
       ansible.builtin.blockinfile:
         path: /etc/haproxy/haproxy.cfg
-        marker: "# {mark} APEX-SYNC TALOS {{ item }} {{ cluster_name }}"
+        marker: "# {mark} APEX-SYNC {{ item }}"
         state: absent
-      loop:
-        - PUBLIC GATEWAY
-        - PUBLIC API
-        - API
+      loop: "{{ talos_blocks if cluster_type == 'talos' else kind_blocks }}"
+      vars:
+        talos_blocks:
+          - "TALOS PUBLIC GATEWAY {{ cluster_name }}"
+          - "TALOS PUBLIC API {{ cluster_name }}"
+          - "TALOS API {{ cluster_name }}"
+        kind_blocks:
+          - KUBERNETES API
+          - "KIND PUBLIC GATEWAY {{ cluster_name }}"
 
     - name: Inspect the remaining HAProxy listeners
       ansible.builtin.command:

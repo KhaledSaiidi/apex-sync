@@ -42,7 +42,10 @@ fi
 # The public ports are shared by the host. A private listener for a second
 # deployment is fine, but never take over another cluster's public endpoints.
 if [[ "$config" == *'# BEGIN APEX-SYNC KUBERNETES API'* ]]; then
-  fail "The Kind API already owns TCP/6443. Use a separate host."
+  fail "The Kind API already owns TCP/6443. Complete Kind cleanup before starting Talos."
+fi
+if [[ "$config" == *'# BEGIN APEX-SYNC KIND PUBLIC GATEWAY '* ]]; then
+  fail "Kind still owns the public gateway. Complete Kind cleanup before starting Talos."
 fi
 # Only the stock gateway block can be replaced. Preserve customized listeners.
 if [[ "$config" == *'# BEGIN APEX-SYNC PUBLIC GATEWAY'* ]]; then

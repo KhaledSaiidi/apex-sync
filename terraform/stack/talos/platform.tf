@@ -16,9 +16,6 @@ locals {
   # Talos starts with neither Flannel nor kube-proxy. Cilium reaches the API
   # through the node-local KubePrism listener configured by the Talos play.
   platform_config = merge(local.config, local.lab_config, {
-    base_domain                      = coalesce(var.talos_base_domain, local.config.base_domain)
-    public_gateway_dns_target        = coalesce(var.talos_public_gateway_dns_target, local.config.public_gateway_dns_target)
-    external_dns_txt_owner_id        = var.talos_base_domain != "" ? var.cluster_name : local.config.external_dns_txt_owner_id
     stateful_resources_anti_affinity = local.two_node_lab ? "none" : "kubernetes.io/hostname"
     cilium_ipam_mode                 = "kubernetes"
     cilium_k8s_service_host          = "localhost"

@@ -3,7 +3,7 @@ set -euo pipefail
 
 source "$(dirname -- "${BASH_SOURCE[0]}")/lib/deployment.sh"
 EXPECTED_COMMIT="${1:-}"
-export APEX_SYNC_TARGET="${2:-kind}"
+export APEX_SYNC_TARGET="${2:-config}"
 export APEX_SYNC_REMOTE_BOOTSTRAP=1
 export APEX_SYNC_SKIP_ENV_FILE=1
 export TF_IN_AUTOMATION=1
@@ -43,12 +43,6 @@ read_payload_value AWS_SECRET_ACCESS_KEY
 export TF_VAR_aws_access_key_id="$AWS_ACCESS_KEY_ID"
 export TF_VAR_aws_secret_access_key="$AWS_SECRET_ACCESS_KEY"
 
-if [[ "$APEX_SYNC_TARGET" == talos ]]; then
-  read_payload_value APEX_SYNC_TALOS_SERVER
-  read_payload_value APEX_SYNC_TALOS_BASE_DOMAIN
-  read_payload_value APEX_SYNC_TALOS_STATE_BUCKET
-fi
-
 echo "Starting Apex-Sync bootstrap for commit $EXPECTED_COMMIT"
 run_operation bootstrap
 
@@ -63,9 +57,7 @@ for app in cilium kubernetes-api-oidc; do
 done
 
 domain="$TF_VAR_base_domain"
-if [[ "$cluster_type" == talos ]]; then
-  domain="$TF_VAR_talos_base_domain"
-else
+if [[ "$cluster_type" == kind ]]; then
   # A synced Kind hook may precede the replacement static pod becoming ready.
   issuer="https://keycloak.$domain/realms/oidc"
   for attempt in {1..60}; do
