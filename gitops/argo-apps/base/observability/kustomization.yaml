@@ -3,4 +3,5 @@ kind: Kustomization
 resources:
   - obs-foundation.yaml
   - obs-backends.yaml
+  - obs-alloy-nodes.yaml
   - obs-config.yaml

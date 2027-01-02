@@ -57,7 +57,7 @@ GitOps then manages:
   - OpenTelemetry Operator
   - kube-state-metrics
   - Mimir, Loki, and Tempo
-  - Grafana Alloy gateway and daemonset collectors
+  - Grafana Alloy gateway and node collectors in separate namespaces
   - Grafana instance and datasources
   - Declarative ServiceMonitors, Grafana folders, and Grafana dashboards
 
@@ -75,8 +75,9 @@ GitOps then manages:
 - `gitops/argo-apps`: Argo CD app-of-apps definitions.
 - `gitops/apps`: rendered application content.
 - `gitops/apps/observability/obs-foundation`: observability CRDs and operators.
-- `gitops/apps/observability/obs-backends`: observability storage, collectors,
+- `gitops/apps/observability/obs-backends`: observability storage, Alloy gateway,
   Grafana, and datasources.
+- `gitops/apps/observability/obs-alloy-nodes`: Alloy node collector in `alloy-nodes`.
 - `gitops/apps/observability/obs-config`: declarative ServiceMonitors and
   Grafana folder/dashboard resources.
 - `gitops/apps/testkube-sample`: Testkube sample Helm release overrides and
@@ -412,8 +413,10 @@ The base applications are synced in waves:
   - Loki
   - Tempo
   - kube-state-metrics
-  - Grafana Alloy gateway and daemonset collectors
+  - Grafana Alloy gateway
   - Grafana instance and datasources
+- `obs-alloy-nodes` at wave 27:
+  - Alloy DaemonSet, ServiceMonitor and service account in `alloy-nodes`
 - `obs-config` at wave 29:
   - Declarative ServiceMonitors for platform workloads and observability targets
   - Grafana folders for Kubernetes, Istio, storage, and observability dashboards
@@ -424,14 +427,17 @@ Most child applications use the `envsubst` CMP plugin, then run
 
 ## Observability Model
 
-The observability stack uses three layers:
+The observability stack uses four applications:
 
 ```text
 obs-foundation
   CRDs and operators only
 
 obs-backends
-  real observability systems, collectors, Grafana, and datasource config
+  storage backends, Alloy gateway, Grafana, and datasource config
+
+obs-alloy-nodes
+  node metrics and log collection
 
 obs-config
   declarative scrape config, Grafana folders, and Grafana dashboards
@@ -440,8 +446,10 @@ obs-config
 Data flow:
 
 - Applications can send OTLP metrics, logs, and traces to the Alloy gateway.
-- The Alloy daemonset collects host metrics, kubelet stats, cAdvisor metrics,
-  resource metrics, and container logs.
+- The Alloy DaemonSet collects host metrics, kubelet stats, cAdvisor metrics,
+  resource metrics, and container logs. Both backends isolate it in
+  `alloy-nodes`, where Pod Security Admission permits its read-only host mounts.
+  The `observability` namespace keeps the cluster default policy.
 - The Alloy gateway discovers `ServiceMonitor` and `PodMonitor` resources and
   remote-writes scraped metrics to Mimir.
 - The Alloy gateway exports OTLP metrics to Mimir, logs to Loki, and traces to

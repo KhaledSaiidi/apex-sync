@@ -1,0 +1,10 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: alloy-nodes
+  annotations:
+    argocd.argoproj.io/sync-wave: "-1"
+  labels:
+    app.kubernetes.io/part-of: observability
+    # Only the node collector needs hostPath access.
+    pod-security.kubernetes.io/enforce: privileged

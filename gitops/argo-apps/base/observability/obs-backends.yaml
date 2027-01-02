@@ -51,20 +51,6 @@ spec:
           value: "${ARGOCD_ENV_observability_alloy_gateway_batch_timeout}"
         - name: observability_alloy_gateway_batch_send_size
           value: "${ARGOCD_ENV_observability_alloy_gateway_batch_send_size}"
-        - name: observability_alloy_node_scrape_interval
-          value: "${ARGOCD_ENV_observability_alloy_node_scrape_interval}"
-        - name: observability_alloy_kubelet_scrape_interval
-          value: "${ARGOCD_ENV_observability_alloy_kubelet_scrape_interval}"
-        - name: observability_alloy_kubelet_scrape_timeout
-          value: "${ARGOCD_ENV_observability_alloy_kubelet_scrape_timeout}"
-        - name: observability_alloy_cadvisor_scrape_interval
-          value: "${ARGOCD_ENV_observability_alloy_cadvisor_scrape_interval}"
-        - name: observability_alloy_cadvisor_scrape_timeout
-          value: "${ARGOCD_ENV_observability_alloy_cadvisor_scrape_timeout}"
-        - name: observability_alloy_resource_scrape_interval
-          value: "${ARGOCD_ENV_observability_alloy_resource_scrape_interval}"
-        - name: observability_alloy_resource_scrape_timeout
-          value: "${ARGOCD_ENV_observability_alloy_resource_scrape_timeout}"
         - name: observability_kube_state_metrics_scrape_interval
           value: "${ARGOCD_ENV_observability_kube_state_metrics_scrape_interval}"
         - name: observability_kube_state_metrics_scrape_timeout
@@ -239,14 +225,6 @@ spec:
           value: "${ARGOCD_ENV_resource_alloy_gateway_limits_cpu}"
         - name: resource_alloy_gateway_limits_memory
           value: "${ARGOCD_ENV_resource_alloy_gateway_limits_memory}"
-        - name: resource_alloy_daemonset_requests_cpu
-          value: "${ARGOCD_ENV_resource_alloy_daemonset_requests_cpu}"
-        - name: resource_alloy_daemonset_requests_memory
-          value: "${ARGOCD_ENV_resource_alloy_daemonset_requests_memory}"
-        - name: resource_alloy_daemonset_limits_cpu
-          value: "${ARGOCD_ENV_resource_alloy_daemonset_limits_cpu}"
-        - name: resource_alloy_daemonset_limits_memory
-          value: "${ARGOCD_ENV_resource_alloy_daemonset_limits_memory}"
         - name: resource_kube_state_metrics_requests_cpu
           value: "${ARGOCD_ENV_resource_kube_state_metrics_requests_cpu}"
         - name: resource_kube_state_metrics_requests_memory

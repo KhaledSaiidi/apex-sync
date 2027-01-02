@@ -36,9 +36,3 @@ helmCharts:
     releaseName: alloy-gateway
     namespace: observability
     valuesFile: values-alloy-gateway.yaml
-  - name: alloy
-    repo: https://grafana.github.io/helm-charts
-    version: ${ARGOCD_ENV_alloy_version}
-    releaseName: alloy-daemonset
-    namespace: observability
-    valuesFile: values-alloy-daemonset.yaml
